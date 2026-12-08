@@ -1,8 +1,14 @@
 # OpenLawyer · 数字律师
 
+[![CI](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml/badge.svg)](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
+[![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](./pyproject.toml)
+
+> OpenLawyer · 数字律师，既可以是执业律师的合作律师，也可以是普通当事人的代理律师。
+> 
 > **合规定位声明**：「OpenLawyer · 数字律师」系开源本地法律文档整理与证据总分账 AI 辅助引擎的技术项目代号，**并非律师事务所或执业律师**，不对外提供任何收费法律代理或正式法律意见。
 
-> **全案种（刑事 · 民商事 · 劳动 · 行政 · 非诉）本地脱敏与 L0–L3 全量数据化蒸馏法律 AI 办案引擎**
+> **全案种（刑事 · 民商事 ·  行政 · 非诉）本地脱敏与 L0–L3 全量数据化蒸馏法律 AI 办案引擎**
 > **「零信任本地 MCP Server + Agent Skill + Python CLI」三栖一体**：既支持不懂命令行的执业律师在 Cherry Studio / Claude Desktop / Cursor / Hermes 中直接挂载办案，首次阅卷即全量数据化蒸馏并输出详实《案件提纲》（黄色底纹标冲突）与双样式标准 Excel 总台账；也让普通当事人理清庞杂材料、查漏补证并从容应对庭审。
 > ⭐ **喜欢本项目的话，欢迎点击右上角给本项目点亮一颗 Star ⭐，谢谢支持！非常期待您的宝贵意见与建议！**
 

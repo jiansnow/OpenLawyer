@@ -23,7 +23,7 @@ from typing import Any, Dict, Tuple
 
 __title__ = "openlawyer"
 __description__ = "全案种本地脱敏与总分账防迷失法律办案引擎"
-__version__ = "0.1.0"
+__version__ = "0.6.0"
 __license__ = "Apache-2.0"
 __author__ = "OpenLawyer Contributors"
 

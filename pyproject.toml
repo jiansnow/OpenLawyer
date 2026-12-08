@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openlawyer"
-version = "0.1.0"
+version = "0.6.0"
 description = "全案种本地脱敏与总分账防迷失法律办案引擎（刑事/民商事/劳动/行政/非诉）"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -55,8 +55,8 @@ openlawyer = "openlawyer.cli:main"
 openlawyer-mcp = "openlawyer.mcp_server:main"
 
 [project.urls]
-Homepage = "https://github.com/OpenLawyer/OpenLawyer"
-Documentation = "https://github.com/OpenLawyer/OpenLawyer/tree/main/docs"
+Homepage = "https://github.com/jiansnow/OpenLawyer"
+Documentation = "https://github.com/jiansnow/OpenLawyer/tree/main/docs"
 Source = "https://github.com/OpenLawyer/OpenLawyer"
 
 [tool.setuptools]
