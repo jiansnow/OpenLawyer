@@ -57,7 +57,7 @@ openlawyer-mcp = "openlawyer.mcp_server:main"
 [project.urls]
 Homepage = "https://github.com/jiansnow/OpenLawyer"
 Documentation = "https://github.com/jiansnow/OpenLawyer/tree/main/docs"
-Source = "https://github.com/OpenLawyer/OpenLawyer"
+Source = "https://github.com/jiansnow/OpenLawyer"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
