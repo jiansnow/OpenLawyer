@@ -1,0 +1,154 @@
+{
+  "keywords": [
+    "共管账户",
+    "收款账户限制"
+  ],
+  "hits": [
+    {
+      "chunk_id": "L2-00001",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "1-20",
+      "inner_page_range": "1-20",
+      "source_seq": 1,
+      "evidence_type": "协议",
+      "matched_keywords": [
+        "共管账户",
+        "收款账户限制"
+      ],
+      "score": 2,
+      "cited": false,
+      "snippet": "…月31日前完成交付。协议正文还包括服务范围、验收标准、保密、违约责任和争议解决条款；第8.3条见第3页页脚。第8.3条（收款账户限制）：乙方唯一合法收款账户为双方共管账户，开户行虚构银行广州分行，账号【账CW6AEG】；未经甲方书面同意，乙方不得变…"
+    },
+    {
+      "chunk_id": "L2-00004",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "61-90",
+      "inner_page_range": "61-90",
+      "source_seq": 4,
+      "evidence_type": "电子数据",
+      "matched_keywords": [
+        "共管账户"
+      ],
+      "score": 30,
+      "cited": false,
+      "snippet": "…“下周给版本”。聊天中夹杂项目会议安排、餐厅预订、天气和家庭琐事。【人MQSHAU】曾发送“款项只能打入协议第8.3条的共管账户，别打到别处”，乙方回复“收到”。 本页还包含项目周报、费用明细、邮件往来、快递单号、会议通知等虚构材料。为满足长卷测试…"
+    },
+    {
+      "chunk_id": "L2-00005",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "91-120",
+      "inner_page_range": "91-120",
+      "source_seq": 5,
+      "evidence_type": "会议纪要",
+      "matched_keywords": [
+        "收款账户限制"
+      ],
+      "score": 10,
+      "cited": false,
+      "snippet": "…第三人【人5EZ8AE】抵债，主张甲方应向【人5EZ8AE】主张，乙方不再承担付款责任。甲方认为该抗辩违反协议第8.3条收款账户限制，且未经甲方书面同意，不发生清偿效力。 本页还包含项目周报、费用明细、邮件往来、快递单号、会议通知等虚构材料。为满足长卷…"
+    }
+  ],
+  "new_hits": [
+    {
+      "chunk_id": "L2-00001",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "1-20",
+      "inner_page_range": "1-20",
+      "source_seq": 1,
+      "evidence_type": "协议",
+      "matched_keywords": [
+        "共管账户",
+        "收款账户限制"
+      ],
+      "score": 2,
+      "cited": false,
+      "snippet": "…月31日前完成交付。协议正文还包括服务范围、验收标准、保密、违约责任和争议解决条款；第8.3条见第3页页脚。第8.3条（收款账户限制）：乙方唯一合法收款账户为双方共管账户，开户行虚构银行广州分行，账号【账CW6AEG】；未经甲方书面同意，乙方不得变…"
+    },
+    {
+      "chunk_id": "L2-00004",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "61-90",
+      "inner_page_range": "61-90",
+      "source_seq": 4,
+      "evidence_type": "电子数据",
+      "matched_keywords": [
+        "共管账户"
+      ],
+      "score": 30,
+      "cited": false,
+      "snippet": "…“下周给版本”。聊天中夹杂项目会议安排、餐厅预订、天气和家庭琐事。【人MQSHAU】曾发送“款项只能打入协议第8.3条的共管账户，别打到别处”，乙方回复“收到”。 本页还包含项目周报、费用明细、邮件往来、快递单号、会议通知等虚构材料。为满足长卷测试…"
+    },
+    {
+      "chunk_id": "L2-00005",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "91-120",
+      "inner_page_range": "91-120",
+      "source_seq": 5,
+      "evidence_type": "会议纪要",
+      "matched_keywords": [
+        "收款账户限制"
+      ],
+      "score": 10,
+      "cited": false,
+      "snippet": "…第三人【人5EZ8AE】抵债，主张甲方应向【人5EZ8AE】主张，乙方不再承担付款责任。甲方认为该抗辩违反协议第8.3条收款账户限制，且未经甲方书面同意，不发生清偿效力。 本页还包含项目周报、费用明细、邮件往来、快递单号、会议通知等虚构材料。为满足长卷…"
+    }
+  ],
+  "ranked": [
+    {
+      "chunk_id": "L2-00004",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "61-90",
+      "inner_page_range": "61-90",
+      "source_seq": 4,
+      "evidence_type": "电子数据",
+      "matched_keywords": [
+        "共管账户"
+      ],
+      "score": 30,
+      "cited": false,
+      "snippet": "…“下周给版本”。聊天中夹杂项目会议安排、餐厅预订、天气和家庭琐事。【人MQSHAU】曾发送“款项只能打入协议第8.3条的共管账户，别打到别处”，乙方回复“收到”。 本页还包含项目周报、费用明细、邮件往来、快递单号、会议通知等虚构材料。为满足长卷测试…"
+    },
+    {
+      "chunk_id": "L2-00005",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "91-120",
+      "inner_page_range": "91-120",
+      "source_seq": 5,
+      "evidence_type": "会议纪要",
+      "matched_keywords": [
+        "收款账户限制"
+      ],
+      "score": 10,
+      "cited": false,
+      "snippet": "…第三人【人5EZ8AE】抵债，主张甲方应向【人5EZ8AE】主张，乙方不再承担付款责任。甲方认为该抗辩违反协议第8.3条收款账户限制，且未经甲方书面同意，不发生清偿效力。 本页还包含项目周报、费用明细、邮件往来、快递单号、会议通知等虚构材料。为满足长卷…"
+    },
+    {
+      "chunk_id": "L2-00001",
+      "logical_vol": "卷1",
+      "original_filename": "民商证据卷_001-120.pdf",
+      "pdf_page_range": "1-20",
+      "inner_page_range": "1-20",
+      "source_seq": 1,
+      "evidence_type": "协议",
+      "matched_keywords": [
+        "共管账户",
+        "收款账户限制"
+      ],
+      "score": 2,
+      "cited": false,
+      "snippet": "…月31日前完成交付。协议正文还包括服务范围、验收标准、保密、违约责任和争议解决条款；第8.3条见第3页页脚。第8.3条（收款账户限制）：乙方唯一合法收款账户为双方共管账户，开户行虚构银行广州分行，账号【账CW6AEG】；未经甲方书面同意，乙方不得变…"
+    }
+  ],
+  "searched_chunks": 5,
+  "hit_count": 3,
+  "new_hit_count": 3,
+  "note": "new_hits 为尚未被 L0/L1 引用的切片，应逐条复核后补入总分账；不得直接照抄进文书。"
+}

@@ -1,0 +1,141 @@
+{
+  "schema": "openlawyer.volume_map.v1",
+  "generated_at": "2026-12-07T12:03:58+08:00",
+  "case_id": null,
+  "input_dir": "source",
+  "file_count": 6,
+  "primary_file_count": 2,
+  "auxiliary_file_count": 4,
+  "volumes": [
+    {
+      "original_filename": "诉讼证据卷一_001-060.pdf",
+      "suffix": ".pdf",
+      "size_bytes": 18120,
+      "file_format": "pdf",
+      "encrypted": false,
+      "requires_password": false,
+      "encryption_method": "none",
+      "encryption_note": "未发现 /Encrypt 字典。",
+      "pdf_pages": 60,
+      "front_offset": 0,
+      "inner_pages": 60,
+      "volume_hint": 1,
+      "volume_hint_source": "卷N",
+      "part_hint": null,
+      "part_number_hint": null,
+      "page_range_hint": [
+        1,
+        60
+      ],
+      "stem_key": "诉讼证据",
+      "confidence": "high",
+      "logical_vol": "卷1（上）",
+      "part_index": 0,
+      "part_label": "上",
+      "group_id": "卷1",
+      "volume_no": 1,
+      "volume_no_inferred": false,
+      "signals": [
+        "filename_page_range",
+        "filename_volume_no",
+        "page_continuity",
+        "split_volume"
+      ],
+      "path": "source/诉讼证据卷一_001-060.pdf"
+    },
+    {
+      "original_filename": "诉讼证据卷一_061-120.pdf",
+      "suffix": ".pdf",
+      "size_bytes": 18120,
+      "file_format": "pdf",
+      "encrypted": false,
+      "requires_password": false,
+      "encryption_method": "none",
+      "encryption_note": "未发现 /Encrypt 字典。",
+      "pdf_pages": 60,
+      "front_offset": 0,
+      "inner_pages": 60,
+      "volume_hint": 1,
+      "volume_hint_source": "卷N",
+      "part_hint": null,
+      "part_number_hint": null,
+      "page_range_hint": [
+        61,
+        120
+      ],
+      "stem_key": "诉讼证据",
+      "confidence": "high",
+      "logical_vol": "卷1（下）",
+      "part_index": 1,
+      "part_label": "下",
+      "group_id": "卷1",
+      "volume_no": 1,
+      "volume_no_inferred": false,
+      "signals": [
+        "filename_page_range",
+        "filename_volume_no",
+        "page_continuity",
+        "split_volume"
+      ],
+      "path": "source/诉讼证据卷一_061-120.pdf"
+    }
+  ],
+  "groups": [
+    {
+      "group_id": "卷1",
+      "volume_no": 1,
+      "logical_vols": [
+        "卷1（上）",
+        "卷1（下）"
+      ],
+      "part_count": 2,
+      "original_filenames": [
+        "诉讼证据卷一_001-060.pdf",
+        "诉讼证据卷一_061-120.pdf"
+      ],
+      "signals": [
+        "filename_page_range",
+        "filename_volume_no",
+        "page_continuity",
+        "split_volume"
+      ],
+      "inferred_volume_no": false,
+      "confidence": "high"
+    }
+  ],
+  "unresolved": [],
+  "warnings": [],
+  "auxiliary_files": [
+    {
+      "original_filename": "intake.json",
+      "path": "source/intake.json",
+      "file_format": "text",
+      "size_bytes": 263,
+      "note": "非 PDF/Word 材料，未参与卷册归组；如需作为卷内附件，请转 PDF 后重新扫描。"
+    },
+    {
+      "original_filename": "pages.json",
+      "path": "source/pages.json",
+      "file_format": "text",
+      "size_bytes": 54108,
+      "note": "非 PDF/Word 材料，未参与卷册归组；如需作为卷内附件，请转 PDF 后重新扫描。"
+    },
+    {
+      "original_filename": "persons.json",
+      "path": "source/persons.json",
+      "file_format": "text",
+      "size_bytes": 383,
+      "note": "非 PDF/Word 材料，未参与卷册归组；如需作为卷内附件，请转 PDF 后重新扫描。"
+    },
+    {
+      "original_filename": "卷内目录.txt",
+      "path": "source/卷内目录.txt",
+      "file_format": "text",
+      "size_bytes": 644,
+      "note": "非 PDF/Word 材料，未参与卷册归组；如需作为卷内附件，请转 PDF 后重新扫描。"
+    }
+  ],
+  "encrypted_files": [],
+  "confirmation_required": true,
+  "note": "拆分卷归组与原始文件名映射须经用户在开工 8 问中确认；本文件不含任何正文与密码。"
+}

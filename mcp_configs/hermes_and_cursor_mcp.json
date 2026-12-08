@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "openlawyer": {
+      "command": "openlawyer-mcp",
+      "args": [],
+      "env": {
+        "OPENLAWYER_HOME": "~/.openlawyer"
+      }
+    }
+  }
+}

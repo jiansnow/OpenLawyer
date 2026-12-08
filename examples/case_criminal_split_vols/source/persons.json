@@ -1,0 +1,31 @@
+[
+  {
+    "name": "陈默",
+    "aliases": [
+      "阿默",
+      "小陈"
+    ],
+    "type": "person"
+  },
+  {
+    "name": "林晓",
+    "aliases": [
+      "晓晓"
+    ],
+    "type": "person"
+  },
+  {
+    "name": "周远",
+    "aliases": [
+      "老周"
+    ],
+    "type": "person"
+  },
+  {
+    "name": "赵强",
+    "aliases": [
+      "强哥"
+    ],
+    "type": "person"
+  }
+]

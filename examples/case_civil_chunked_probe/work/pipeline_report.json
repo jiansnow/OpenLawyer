@@ -1,0 +1,50 @@
+{
+  "case": "case_civil_chunked_probe",
+  "synthetic": true,
+  "source_total_chars": 33022,
+  "source_content_chars": 31583,
+  "pages": 120,
+  "masked_chars": 33802,
+  "restored_equal": true,
+  "l2_chunks": 5,
+  "l2_chars": 32478,
+  "l0_master_ledger": "work/l0_master_ledger.md",
+  "route": {
+    "mode": "CHUNKED",
+    "total_chars": 32478,
+    "total_pages": 120,
+    "batch_chars": 8000,
+    "estimated_batches": 5,
+    "reason": "字符 32478 > 15000；页数 120 > 20，强制分批蒸馏，每批 <= 8000 字符。",
+    "must_persist_l2": true,
+    "note": "每批只读 L2 原文切片库，不得整库塞入上下文；批间以 L1 分类分账衔接，最后归并 L0 全局总账并跑反向探针。"
+  },
+  "probe_hits": 3,
+  "probe_first_pages": "1-20",
+  "calc": {
+    "actual_principal": "1450000.00",
+    "interest_outstanding": "166289.37",
+    "principal_outstanding": "1047162.30"
+  },
+  "residual_codes": {
+    "20261207 证据补正与诉前准备实操指引_V1.docx": 0,
+    "20261207 民事起诉状_V1.docx": 0,
+    "20261207 提交法院证据目录_V1.docx": 0,
+    "20261207 证据补正诊断报告_V1.docx": 0,
+    "20261207 大白话案情解读与庭审应对手册_V1.docx": 0,
+    "20261207 L0_全局总账_V1.docx": 0,
+    "20261207 全案综合证据总台账_V1.xlsx": 0
+  },
+  "outputs": [
+    "20261207 L0_全局总账_V1.docx",
+    "20261207 全案综合证据总台账_V1.xlsx",
+    "20261207 大白话案情解读与庭审应对手册_V1.docx",
+    "20261207 提交法院证据目录_V1.docx",
+    "20261207 民事起诉状_V1.docx",
+    "20261207 证据补正与诉前准备实操指引_V1.docx",
+    "20261207 证据补正诊断报告_V1.docx",
+    "gap_report.json",
+    "reverse_probe.json",
+    "精算明细.json"
+  ]
+}

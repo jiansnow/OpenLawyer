@@ -1,0 +1,76 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openlawyer"
+version = "0.1.0"
+description = "全案种本地脱敏与总分账防迷失法律办案引擎（刑事/民商事/劳动/行政/非诉）"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+authors = [{ name = "OpenLawyer Contributors" }]
+keywords = [
+    "legal",
+    "openlawyer",
+    "litigation",
+    "case-file",
+    "masking",
+    "privacy",
+    "evidence-ledger",
+    "china-law",
+    "docx",
+    "xlsx",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Legal Industry",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Text Processing",
+    "Topic :: Office/Business",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# 核心引擎零第三方依赖；以下仅用于可选的增强路径（缺失时自动回退到标准库 OpenXML 实现）
+office = [
+    "openpyxl>=3.1",
+    "python-docx>=1.1",
+]
+dev = []
+ocr = [
+    "pymupdf>=1.24",
+    "rapidocr-onnxruntime>=1.3",
+]
+
+[project.scripts]
+openlawyer = "openlawyer.cli:main"
+openlawyer-mcp = "openlawyer.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/OpenLawyer/OpenLawyer"
+Documentation = "https://github.com/OpenLawyer/OpenLawyer/tree/main/docs"
+Source = "https://github.com/OpenLawyer/OpenLawyer"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+zip-safe = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["openlawyer*"]
+
+[tool.setuptools.package-data]
+openlawyer = ["data/*.json", "data/*.md", "ocr_backends/*.swift", "ocr_backends/*.ps1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

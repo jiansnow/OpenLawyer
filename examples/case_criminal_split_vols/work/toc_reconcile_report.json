@@ -1,0 +1,32 @@
+{
+  "schema": "openlawyer.toc_reconcile_report.v1",
+  "generated_at": "2026-12-07T12:03:58+08:00",
+  "counts": {
+    "toc_entries": 17,
+    "l1_entries": 17,
+    "excel_rows": 17,
+    "excel_count_provided": true
+  },
+  "counts_match": true,
+  "missing_entries": [],
+  "extra_entries": [],
+  "missing_persons": [],
+  "persons_missing_in_l1": [],
+  "unused_persons": [],
+  "names_in_toc": [
+    "陈默",
+    "周远",
+    "林晓",
+    "赵强"
+  ],
+  "names_in_l1": [
+    "陈默",
+    "周远",
+    "林晓",
+    "赵强"
+  ],
+  "page_gaps": [],
+  "anomalies": [],
+  "ok": true,
+  "note": "ok=true 要求份数三方一致、无漏项、无漏人、无异常；页码缺口单列于 page_gaps，交由人工裁定是否补扫。"
+}

@@ -1,0 +1,226 @@
+[
+  {
+    "logical_vol": "卷1（上）",
+    "name": "起诉意见书",
+    "pdf_page": 1,
+    "pdf_page_end": 4,
+    "inner_page_start": 1,
+    "inner_page_end": 4,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "程序文书",
+    "summary": "虚构起诉意见书：指控陈默以投资项目为名骗取周远钱款。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "讯问笔录（陈默）第1次",
+    "pdf_page": 5,
+    "pdf_page_end": 12,
+    "inner_page_start": 5,
+    "inner_page_end": 12,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "讯问笔录",
+    "summary": "陈默首次供述称项目真实存在，否认非法占有目的。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "讯问笔录（陈默）第2次",
+    "pdf_page": 13,
+    "pdf_page_end": 20,
+    "inner_page_start": 13,
+    "inner_page_end": 20,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "讯问笔录",
+    "summary": "陈默第二次供述承认部分款项用于个人消费，但仍称准备归还。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "证人证言（周远）",
+    "pdf_page": 21,
+    "pdf_page_end": 27,
+    "inner_page_start": 21,
+    "inner_page_end": 27,
+    "persons": [
+      "周远"
+    ],
+    "evidence_type": "询问笔录",
+    "summary": "周远陈述交付时间、金额及陈默承诺高额回报的经过。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "辨认笔录（周远）",
+    "pdf_page": 28,
+    "pdf_page_end": 33,
+    "inner_page_start": 28,
+    "inner_page_end": 33,
+    "persons": [
+      "周远"
+    ],
+    "evidence_type": "辨认笔录",
+    "summary": "周远辨认陈默；照片列表缺失、无见证人，存在单人辨认与办案人暗示。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "借款合同及转账记录",
+    "pdf_page": 34,
+    "pdf_page_end": 42,
+    "inner_page_start": 34,
+    "inner_page_end": 42,
+    "persons": [
+      "陈默",
+      "周远"
+    ],
+    "evidence_type": "书证",
+    "summary": "虚构借款合同、转账凭证，金额与起诉意见书存在差额。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "户籍信息及前科材料",
+    "pdf_page": 43,
+    "pdf_page_end": 46,
+    "inner_page_start": 43,
+    "inner_page_end": 46,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "书证",
+    "summary": "陈默身份信息及虚构前科记录。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "到案经过",
+    "pdf_page": 47,
+    "pdf_page_end": 50,
+    "inner_page_start": 47,
+    "inner_page_end": 50,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "程序文书",
+    "summary": "陈默经电话通知到案，是否构成自首存在争议。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "扣押清单及照片",
+    "pdf_page": 51,
+    "pdf_page_end": 55,
+    "inner_page_start": 51,
+    "inner_page_end": 55,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "书证",
+    "summary": "扣押手机一部、银行卡两张，照片无原始哈希。"
+  },
+  {
+    "logical_vol": "卷1（上）",
+    "name": "电子数据检查笔录",
+    "pdf_page": 56,
+    "pdf_page_end": 60,
+    "inner_page_start": 56,
+    "inner_page_end": 60,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "电子数据",
+    "summary": "手机提取聊天记录，未附完整哈希校验与提取录像。"
+  },
+  {
+    "logical_vol": "卷1（下）",
+    "name": "讯问笔录（陈默）第3次",
+    "pdf_page": 1,
+    "pdf_page_end": 10,
+    "inner_page_start": 1,
+    "inner_page_end": 10,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "讯问笔录",
+    "summary": "陈默第三次全面翻供，称前两次供述系疲劳审讯下作出。"
+  },
+  {
+    "logical_vol": "卷1（下）",
+    "name": "讯问笔录（林晓）第1次",
+    "pdf_page": 11,
+    "pdf_page_end": 18,
+    "inner_page_start": 11,
+    "inner_page_end": 18,
+    "persons": [
+      "林晓"
+    ],
+    "evidence_type": "讯问笔录",
+    "summary": "林晓称只负责记账，不知道资金用途。"
+  },
+  {
+    "logical_vol": "卷1（下）",
+    "name": "讯问笔录（林晓）第2次",
+    "pdf_page": 19,
+    "pdf_page_end": 26,
+    "inner_page_start": 19,
+    "inner_page_end": 26,
+    "persons": [
+      "林晓"
+    ],
+    "evidence_type": "讯问笔录",
+    "summary": "林晓改称曾听陈默提到“先拿去周转”，与第一次供述不一致。"
+  },
+  {
+    "logical_vol": "卷1（下）",
+    "name": "证人证言（赵强）",
+    "pdf_page": 27,
+    "pdf_page_end": 33,
+    "inner_page_start": 27,
+    "inner_page_end": 33,
+    "persons": [
+      "赵强"
+    ],
+    "evidence_type": "询问笔录",
+    "summary": "赵强称陈默曾向其借钱，未提及投资项目。"
+  },
+  {
+    "logical_vol": "卷1（下）",
+    "name": "银行流水",
+    "pdf_page": 34,
+    "pdf_page_end": 45,
+    "inner_page_start": 34,
+    "inner_page_end": 45,
+    "persons": [
+      "陈默",
+      "周远"
+    ],
+    "evidence_type": "书证",
+    "summary": "流水显示部分款项转入个人消费商户，部分转给林晓。"
+  },
+  {
+    "logical_vol": "卷1（下）",
+    "name": "价格鉴定意见",
+    "pdf_page": 46,
+    "pdf_page_end": 52,
+    "inner_page_start": 46,
+    "inner_page_end": 52,
+    "persons": [
+      "陈默"
+    ],
+    "evidence_type": "鉴定意见",
+    "summary": "对涉案手机及手表作价格鉴定，鉴定基准日不明。"
+  },
+  {
+    "logical_vol": "卷1（下）",
+    "name": "手机电子数据",
+    "pdf_page": 53,
+    "pdf_page_end": 60,
+    "inner_page_start": 53,
+    "inner_page_end": 60,
+    "persons": [
+      "陈默",
+      "林晓"
+    ],
+    "evidence_type": "电子数据",
+    "summary": "聊天记录含“先拿去周转”“月底还你”等片段，完整性存疑。"
+  }
+]

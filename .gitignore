@@ -1,0 +1,55 @@
+# ==========================================================
+# 安全红线：严禁将任何密钥、映射表、真实案件数据推送至 GitHub！
+# ==========================================================
+*.gwkey
+.gwkey
+*.gwmap
+*.lawmap
+*.litmap
+*.master_key
+.master_key
+*.sqlite
+*.sqlite3
+*.db
+benchmarks/platform_check_*/
+benchmarks/mac_group_*/
+benchmarks/win_group_*/
+benchmarks/stage1/output/
+benchmarks/stage2/output/
+benchmarks/windows_ab_scores.txt
+*_real_case*/
+real_cases/
+workspace/
+work_*/
+临时/
+待处理/
+成品/
+原件/
+OCR/
+
+# 外部私有管理目录保护（以防万一在父目录误初始化 git）
+_project_meta/
+项目导航说明_先读我.md
+
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+
+# macOS / 编辑器系统文件
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.vscode/
+.idea/
+*.swp
+~$*.docx
+~$*.xlsx

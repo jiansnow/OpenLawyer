@@ -1,0 +1,43 @@
+{
+  "contract_principal": "1500000.00",
+  "upfront_interest": "50000.00",
+  "actual_principal": "1450000.00",
+  "annual_rate_percent": "18.000000",
+  "effective_rate_percent": "14.600000",
+  "lpr_1y_percent": "3.650000",
+  "lpr_cap_percent": "14.600000",
+  "cap_rule": "LPR4X",
+  "cap_mode": "lpr4",
+  "cap_applied": true,
+  "excess_interest": "66448.49",
+  "start_date": "2023-06-01",
+  "end_date": "2025-01-01",
+  "days": 580,
+  "day_count_basis": 365,
+  "interest_accrued": "263451.68",
+  "interest_paid": "97162.30",
+  "interest_outstanding": "166289.37",
+  "principal_repaid": "402837.70",
+  "principal_outstanding": "1047162.30",
+  "total_outstanding": "1213451.68",
+  "schedule": [
+    {
+      "date": "2023-09-01",
+      "payment": "300000.00",
+      "interest_portion": "53360.00",
+      "principal_portion": "246640.00",
+      "principal_balance_after": "1203360.00",
+      "interest_outstanding_after": "0.00"
+    },
+    {
+      "date": "2023-12-01",
+      "payment": "200000.00",
+      "interest_portion": "43802.30",
+      "principal_portion": "156197.70",
+      "principal_balance_after": "1047162.30",
+      "interest_outstanding_after": "0.00"
+    }
+  ],
+  "penalty": null,
+  "note": "先息后本：每笔还款先冲抵截至还款日的应付利息，剩余部分冲抵本金；未付利息不滚入本金计息。砍头息已从本金中核减。"
+}

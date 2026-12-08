@@ -1,0 +1,18 @@
+{
+  "contract_principal": "1500000",
+  "upfront_interest": "50000",
+  "annual_rate_percent": "18",
+  "start_date": "2023-06-01",
+  "end_date": "2025-01-01",
+  "contract_date": "2023-06-01",
+  "repayments": [
+    {
+      "date": "2023-09-01",
+      "amount": "300000"
+    },
+    {
+      "date": "2023-12-01",
+      "amount": "200000"
+    }
+  ]
+}

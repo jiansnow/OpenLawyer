@@ -1,0 +1,21 @@
+{
+  "_usage": "把 mcpServers 下任意一个条目复制到客户端的 mcpServers；不要同时启用两个同名实例。",
+  "mcpServers": {
+    "openlawyer": {
+      "command": "uvx",
+      "args": ["--from", "openlawyer", "openlawyer-mcp"],
+      "env": {
+        "OPENLAWYER_HOME": "~/.openlawyer"
+      }
+    }
+  },
+  "alternative_after_pip_install": {
+    "openlawyer": {
+      "command": "openlawyer-mcp",
+      "args": [],
+      "env": {
+        "OPENLAWYER_HOME": "~/.openlawyer"
+      }
+    }
+  }
+}

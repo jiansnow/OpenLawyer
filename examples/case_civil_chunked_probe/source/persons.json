@@ -1,0 +1,33 @@
+[
+  {
+    "name": "沈知远",
+    "aliases": [
+      "沈总",
+      "知远"
+    ],
+    "type": "person"
+  },
+  {
+    "name": "广州星海科技有限公司",
+    "aliases": [
+      "星海公司",
+      "星海科技"
+    ],
+    "type": "org"
+  },
+  {
+    "name": "刘德海",
+    "aliases": [
+      "老刘",
+      "刘总"
+    ],
+    "type": "person"
+  },
+  {
+    "name": "陈律师",
+    "aliases": [
+      "陈律"
+    ],
+    "type": "person"
+  }
+]

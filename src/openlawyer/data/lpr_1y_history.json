@@ -1,0 +1,424 @@
+{
+  "schema": "openlawyer.lpr_1y_history.v1",
+  "title": "一年期贷款市场报价利率（LPR）历次报价",
+  "authority": "中国人民银行授权全国银行间同业拆借中心公布",
+  "currency": "CNY",
+  "term": "1Y",
+  "unit": "percent_per_annum",
+  "data_through": "2026-11-20",
+  "latest": {
+    "effective_date": "2026-11-20",
+    "rate": 3.0
+  },
+  "usage_note": "计算利息时按『起算日适用的最近一次报价』取值：先按 effective_date 升序取 <= 目标日期的最后一条；若目标日期早于首期（2019-08-20），应改按合同约定或司法解释分段处理，不得向前套用。调用方可传入 latest_lpr 参数覆盖本表末条（用于本表尚未更新的新报价）。",
+  "source_note": "数据取自中国银行 LPR 历史报价公开页面与全国银行间同业拆借中心公告，逐月收录；本文件仅存利率数值，不含任何案件信息。",
+  "rates": [
+    {
+      "effective_date": "2019-08-20",
+      "rate": 4.25
+    },
+    {
+      "effective_date": "2019-09-20",
+      "rate": 4.2
+    },
+    {
+      "effective_date": "2019-10-21",
+      "rate": 4.2
+    },
+    {
+      "effective_date": "2019-11-20",
+      "rate": 4.15
+    },
+    {
+      "effective_date": "2019-12-20",
+      "rate": 4.15
+    },
+    {
+      "effective_date": "2020-01-20",
+      "rate": 4.15
+    },
+    {
+      "effective_date": "2020-02-20",
+      "rate": 4.05
+    },
+    {
+      "effective_date": "2020-03-20",
+      "rate": 4.05
+    },
+    {
+      "effective_date": "2020-04-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2020-05-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2020-06-22",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2020-07-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2020-08-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2020-09-21",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2020-10-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2020-11-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2020-12-21",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-01-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-02-22",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-03-22",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-04-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-05-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-06-21",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-07-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-08-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-09-22",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-10-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-11-22",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-12-20",
+      "rate": 3.8
+    },
+    {
+      "effective_date": "2022-01-20",
+      "rate": 3.7
+    },
+    {
+      "effective_date": "2022-02-21",
+      "rate": 3.7
+    },
+    {
+      "effective_date": "2022-03-21",
+      "rate": 3.7
+    },
+    {
+      "effective_date": "2022-04-20",
+      "rate": 3.7
+    },
+    {
+      "effective_date": "2022-05-20",
+      "rate": 3.7
+    },
+    {
+      "effective_date": "2022-06-20",
+      "rate": 3.7
+    },
+    {
+      "effective_date": "2022-07-20",
+      "rate": 3.7
+    },
+    {
+      "effective_date": "2022-08-22",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2022-09-20",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2022-10-20",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2022-11-21",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2022-12-20",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2023-01-20",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2023-02-20",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2023-03-20",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2023-04-20",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2023-05-22",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2023-06-20",
+      "rate": 3.55
+    },
+    {
+      "effective_date": "2023-07-20",
+      "rate": 3.55
+    },
+    {
+      "effective_date": "2023-08-21",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2023-09-20",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2023-10-20",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2023-11-20",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2023-12-20",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2024-01-22",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2024-02-20",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2024-03-20",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2024-04-22",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2024-05-20",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2024-06-20",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2024-07-22",
+      "rate": 3.35
+    },
+    {
+      "effective_date": "2024-08-20",
+      "rate": 3.35
+    },
+    {
+      "effective_date": "2024-09-20",
+      "rate": 3.35
+    },
+    {
+      "effective_date": "2024-10-21",
+      "rate": 3.1
+    },
+    {
+      "effective_date": "2024-11-20",
+      "rate": 3.1
+    },
+    {
+      "effective_date": "2024-12-20",
+      "rate": 3.1
+    },
+    {
+      "effective_date": "2025-01-20",
+      "rate": 3.1
+    },
+    {
+      "effective_date": "2025-02-20",
+      "rate": 3.1
+    },
+    {
+      "effective_date": "2025-03-20",
+      "rate": 3.1
+    },
+    {
+      "effective_date": "2025-04-21",
+      "rate": 3.1
+    },
+    {
+      "effective_date": "2025-05-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2025-06-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2025-07-21",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2025-08-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2025-09-22",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2025-10-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2025-11-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2025-12-22",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-01-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-02-24",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-03-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-04-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-05-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-06-22",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-07-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-08-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-09-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-10-20",
+      "rate": 3.0
+    },
+    {
+      "effective_date": "2026-11-20",
+      "rate": 3.0
+    }
+  ],
+  "changes_only": [
+    {
+      "effective_date": "2019-08-20",
+      "rate": 4.25
+    },
+    {
+      "effective_date": "2019-09-20",
+      "rate": 4.2
+    },
+    {
+      "effective_date": "2019-11-20",
+      "rate": 4.15
+    },
+    {
+      "effective_date": "2020-02-20",
+      "rate": 4.05
+    },
+    {
+      "effective_date": "2020-04-20",
+      "rate": 3.85
+    },
+    {
+      "effective_date": "2021-12-20",
+      "rate": 3.8
+    },
+    {
+      "effective_date": "2022-01-20",
+      "rate": 3.7
+    },
+    {
+      "effective_date": "2022-08-22",
+      "rate": 3.65
+    },
+    {
+      "effective_date": "2023-06-20",
+      "rate": 3.55
+    },
+    {
+      "effective_date": "2023-08-21",
+      "rate": 3.45
+    },
+    {
+      "effective_date": "2024-07-22",
+      "rate": 3.35
+    },
+    {
+      "effective_date": "2024-10-21",
+      "rate": 3.1
+    },
+    {
+      "effective_date": "2025-05-20",
+      "rate": 3.0
+    }
+  ],
+  "count": 88
+}

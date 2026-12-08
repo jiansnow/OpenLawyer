@@ -1,0 +1,99 @@
+{
+  "schema": "openlawyer.volume_map.v1",
+  "generated_at": "2026-12-07T12:03:59+08:00",
+  "case_id": null,
+  "input_dir": "examples/case_civil_chunked_probe/source",
+  "file_count": 5,
+  "primary_file_count": 1,
+  "auxiliary_file_count": 4,
+  "volumes": [
+    {
+      "original_filename": "民商证据卷_001-120.pdf",
+      "path": "examples/case_civil_chunked_probe/source/民商证据卷_001-120.pdf",
+      "suffix": ".pdf",
+      "size_bytes": 35062,
+      "modified_at": "2026-12-07T12:03:58+08:00",
+      "file_format": "pdf",
+      "encrypted": false,
+      "requires_password": false,
+      "encryption_method": "none",
+      "encryption_note": "未发现 /Encrypt 字典。",
+      "pdf_pages": 120,
+      "front_offset": 0,
+      "inner_pages": 120,
+      "volume_hint": null,
+      "volume_hint_source": "None",
+      "part_hint": null,
+      "part_number_hint": null,
+      "page_range_hint": [
+        1,
+        120
+      ],
+      "stem_key": "民商证据卷",
+      "confidence": "medium",
+      "sha256_sample": "8de86ae1bcab586b6c7c6f49f8de896b4f8dcbc2b75e5f5cb2e595fa91586c24",
+      "logical_vol": "卷1",
+      "part_index": 0,
+      "part_label": "",
+      "group_id": "卷1",
+      "volume_no": 1,
+      "volume_no_inferred": true,
+      "signals": [
+        "single_file"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "group_id": "卷1",
+      "volume_no": 1,
+      "logical_vols": [
+        "卷1"
+      ],
+      "part_count": 1,
+      "original_filenames": [
+        "民商证据卷_001-120.pdf"
+      ],
+      "signals": [
+        "single_file"
+      ],
+      "inferred_volume_no": true,
+      "confidence": "high"
+    }
+  ],
+  "unresolved": [],
+  "warnings": [],
+  "auxiliary_files": [
+    {
+      "original_filename": "intake.json",
+      "path": "examples/case_civil_chunked_probe/source/intake.json",
+      "file_format": "text",
+      "size_bytes": 260,
+      "note": "非 PDF/Word 材料，未参与卷册归组；如需作为卷内附件，请转 PDF 后重新扫描。"
+    },
+    {
+      "original_filename": "pages.json",
+      "path": "examples/case_civil_chunked_probe/source/pages.json",
+      "file_format": "text",
+      "size_bytes": 110220,
+      "note": "非 PDF/Word 材料，未参与卷册归组；如需作为卷内附件，请转 PDF 后重新扫描。"
+    },
+    {
+      "original_filename": "persons.json",
+      "path": "examples/case_civil_chunked_probe/source/persons.json",
+      "file_format": "text",
+      "size_bytes": 457,
+      "note": "非 PDF/Word 材料，未参与卷册归组；如需作为卷内附件，请转 PDF 后重新扫描。"
+    },
+    {
+      "original_filename": "全案材料.txt",
+      "path": "examples/case_civil_chunked_probe/source/全案材料.txt",
+      "file_format": "text",
+      "size_bytes": 86312,
+      "note": "非 PDF/Word 材料，未参与卷册归组；如需作为卷内附件，请转 PDF 后重新扫描。"
+    }
+  ],
+  "encrypted_files": [],
+  "confirmation_required": true,
+  "note": "拆分卷归组与原始文件名映射须经用户在开工 8 问中确认；本文件不含任何正文与密码。"
+}

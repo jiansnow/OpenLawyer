@@ -1,0 +1,53 @@
+{
+  "case": "case_criminal_split_vols",
+  "synthetic": true,
+  "volumes": [
+    {
+      "logical_vol": "卷1（上）",
+      "original_filename": "诉讼证据卷一_001-060.pdf",
+      "pdf_pages": 60,
+      "inner_pages": 60,
+      "front_offset": 0,
+      "signals": [
+        "filename_page_range",
+        "filename_volume_no",
+        "page_continuity",
+        "split_volume"
+      ]
+    },
+    {
+      "logical_vol": "卷1（下）",
+      "original_filename": "诉讼证据卷一_061-120.pdf",
+      "pdf_pages": 60,
+      "inner_pages": 60,
+      "front_offset": 0,
+      "signals": [
+        "filename_page_range",
+        "filename_volume_no",
+        "page_continuity",
+        "split_volume"
+      ]
+    }
+  ],
+  "toc_entries": 17,
+  "reconcile_ok": true,
+  "reconcile_counts": {
+    "toc_entries": 17,
+    "l1_entries": 17,
+    "excel_rows": 17,
+    "excel_count_provided": true
+  },
+  "l2_chunks": 13,
+  "l2_chars": 11733,
+  "l0_master_ledger": "work/l0_master_ledger.md",
+  "outputs": [
+    "20261207 L0_全局总账_V1.docx",
+    "20261207 全案综合证据总台账_V1.xlsx",
+    "20261207 质证意见_V1.docx",
+    "20261207 辩护词_V1.docx",
+    "20261207 阅卷笔录_V1.docx",
+    "toc_baseline.json",
+    "toc_reconcile_report.json",
+    "volume_map.json"
+  ]
+}
