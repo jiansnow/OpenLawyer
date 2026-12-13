@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime as _dt
 import json
 import os
@@ -54,6 +55,7 @@ __all__ = [
     "STYLE_CALC_SHEET",
     "export_workbook",
     "export_blank_workbook",
+    "patch_workbook",
     "validate_xlsx",
     "read_workbook_headers",
     "get_sheets",
@@ -979,6 +981,369 @@ def export_blank_workbook(case_type: str, out_path: Any, *, include_calc_sheet: 
     if include_calc_sheet:
         data["calc_sheet"] = []
     return export_workbook(case_type, data, out_path, include_calc_sheet=include_calc_sheet)
+
+
+
+# ---------------------------------------------------------------------------
+# 原位修补（P0-1）：只改目标 cell / row，保留原工作簿其它所有 XML 成员
+# ---------------------------------------------------------------------------
+
+_XLSX_MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_XLSX_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_XLSX_PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_XLSX_XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+
+
+def _xlsx_qn(tag: str) -> str:
+    return "{{{}}}{}".format(_XLSX_MAIN_NS, tag)
+
+
+def _xlsx_col_letter(index: int) -> str:
+    value = ""
+    index = max(1, int(index))
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        value = chr(65 + remainder) + value
+    return value
+
+
+def _xlsx_col_index(reference: str) -> int:
+    letters = re.match(r"^([A-Za-z]+)", str(reference or ""))
+    if not letters:
+        raise ExcelExportError("非法单元格坐标: {!r}".format(reference))
+    value = 0
+    for char in letters.group(1).upper():
+        value = value * 26 + (ord(char) - 64)
+    return value
+
+
+def _xlsx_row_index(reference: str) -> int:
+    match = re.search(r"(\d+)$", str(reference or ""))
+    if not match:
+        raise ExcelExportError("非法单元格坐标: {!r}".format(reference))
+    return int(match.group(1))
+
+
+def _xlsx_cell_text(cell: Any, shared: Sequence[str]) -> str:
+    if cell is None:
+        return ""
+    kind = str(cell.get("t") or "")
+    if kind == "inlineStr":
+        return "".join(node.text or "" for node in cell.iter(_xlsx_qn("t")))
+    value = cell.find(_xlsx_qn("v"))
+    raw = value.text if value is not None and value.text is not None else ""
+    if kind == "s" and raw.isdigit():
+        index = int(raw)
+        return shared[index] if 0 <= index < len(shared) else ""
+    if kind == "b":
+        return "TRUE" if raw == "1" else "FALSE"
+    return raw
+
+
+def _xlsx_shared_strings(entries: Dict[str, bytes]) -> List[str]:
+    if "xl/sharedStrings.xml" not in entries:
+        return []
+    root = ET.fromstring(entries["xl/sharedStrings.xml"])
+    result: List[str] = []
+    for item in root.findall(_xlsx_qn("si")):
+        result.append("".join(node.text or "" for node in item.iter(_xlsx_qn("t"))))
+    return result
+
+
+def _xlsx_sheet_paths(entries: Dict[str, bytes]) -> Dict[str, str]:
+    if "xl/workbook.xml" not in entries:
+        raise ExcelExportError("xlsx 缺少 xl/workbook.xml")
+    workbook = ET.fromstring(entries["xl/workbook.xml"])
+    rels_root = ET.fromstring(entries.get("xl/_rels/workbook.xml.rels", b"<Relationships/>"))
+    rels: Dict[str, str] = {}
+    for rel in rels_root.findall("{{{}}}Relationship".format(_XLSX_PKG_REL_NS)):
+        target = str(rel.get("Target") or "").lstrip("/")
+        if not target.startswith("xl/"):
+            target = "xl/" + target
+        rels[str(rel.get("Id") or "")] = target
+    result: Dict[str, str] = {}
+    for sheet in workbook.findall(".//" + _xlsx_qn("sheet")):
+        name = str(sheet.get("name") or "")
+        rel_id = str(sheet.get("{{{}}}id".format(_XLSX_REL_NS)) or "")
+        target = rels.get(rel_id)
+        if name and target in entries:
+            result[name] = target
+    if not result:
+        for name in entries:
+            if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name):
+                result[name.rsplit("/", 1)[-1].replace(".xml", "")] = name
+    return result
+
+
+def _xlsx_header_map(sheet: Any, shared: Sequence[str]) -> Dict[str, int]:
+    rows = sheet.find(_xlsx_qn("sheetData"))
+    if rows is None:
+        return {}
+    header = None
+    for row in rows.findall(_xlsx_qn("row")):
+        if int(row.get("r") or 0) == 3:
+            header = row
+            break
+    if header is None:
+        return {}
+    result: Dict[str, int] = {}
+    for cell in header.findall(_xlsx_qn("c")):
+        text = _xlsx_cell_text(cell, shared).strip()
+        if text:
+            result[text] = _xlsx_col_index(str(cell.get("r") or ""))
+    return result
+
+
+def _xlsx_find_cell(row: Any, column: int) -> Any:
+    reference = "{}{}".format(_xlsx_col_letter(column), int(row.get("r") or 0))
+    for cell in row.findall(_xlsx_qn("c")):
+        if str(cell.get("r") or "") == reference:
+            return cell
+    return None
+
+
+def _xlsx_find_row(
+    sheet: Any,
+    shared: Sequence[str],
+    *,
+    row_match: Optional[Dict[str, Any]] = None,
+    row_index: Optional[int] = None,
+) -> Any:
+    rows = sheet.find(_xlsx_qn("sheetData"))
+    if rows is None:
+        raise ExcelExportError("工作表缺少 sheetData")
+    header = _xlsx_header_map(sheet, shared)
+    candidates = []
+    for row in rows.findall(_xlsx_qn("row")):
+        number = int(row.get("r") or 0)
+        if number < 4:
+            continue
+        if row_index is not None and number == int(row_index):
+            candidates.append(row)
+        elif row_match:
+            matched = True
+            for key, expected in row_match.items():
+                column = header.get(str(key))
+                if not column:
+                    raise ExcelExportError("找不到列头: {}".format(key))
+                actual = _xlsx_cell_text(_xlsx_find_cell(row, column), shared).strip()
+                if actual != str(expected).strip():
+                    matched = False
+                    break
+            if matched:
+                candidates.append(row)
+    if not candidates:
+        target = "row_index={}".format(row_index) if row_index is not None else "row_match={}".format(row_match)
+        raise ExcelExportError("找不到目标数据行: {}".format(target))
+    if len(candidates) > 1:
+        raise ExcelExportError("目标数据行不唯一: {}".format(row_match or row_index))
+    return candidates[0]
+
+
+def _xlsx_set_cell_value(cell: Any, value: Any) -> None:
+    for child in list(cell):
+        if child.tag in (_xlsx_qn("f"), _xlsx_qn("v"), _xlsx_qn("is")):
+            cell.remove(child)
+    text = "" if value is None else str(value)
+    if text == "":
+        cell.attrib.pop("t", None)
+        return
+    cell.set("t", "inlineStr")
+    inline = ET.SubElement(cell, _xlsx_qn("is"))
+    node = ET.SubElement(inline, _xlsx_qn("t"))
+    node.set(_XLSX_XML_SPACE, "preserve")
+    node.text = text
+
+
+def _xlsx_get_or_create_cell(row: Any, reference: str) -> Any:
+    for cell in row.findall(_xlsx_qn("c")):
+        if str(cell.get("r") or "") == reference:
+            return cell
+    cell = ET.SubElement(row, _xlsx_qn("c"))
+    cell.set("r", reference)
+    return cell
+
+
+def _xlsx_update_dimension(sheet: Any) -> None:
+    rows = sheet.find(_xlsx_qn("sheetData"))
+    if rows is None:
+        return
+    max_row = 1
+    max_col = 1
+    for row in rows.findall(_xlsx_qn("row")):
+        max_row = max(max_row, int(row.get("r") or 0))
+        for cell in row.findall(_xlsx_qn("c")):
+            max_col = max(max_col, _xlsx_col_index(str(cell.get("r") or "")))
+    dimension = sheet.find(_xlsx_qn("dimension"))
+    if dimension is not None:
+        dimension.set("ref", "A1:{}{}".format(_xlsx_col_letter(max_col), max_row))
+
+
+def _xlsx_highlight_style(styles: Any, old_style: int, cache: Dict[int, int]) -> int:
+    if old_style in cache:
+        return cache[old_style]
+    fills = styles.find(_xlsx_qn("fills"))
+    xfs = styles.find(_xlsx_qn("cellXfs"))
+    if fills is None or xfs is None:
+        raise ExcelExportError("styles.xml 缺少 fills/cellXfs")
+    fill_id = len(fills.findall(_xlsx_qn("fill")))
+    fill = ET.SubElement(fills, _xlsx_qn("fill"))
+    pattern = ET.SubElement(fill, _xlsx_qn("patternFill"))
+    pattern.set("patternType", "solid")
+    ET.SubElement(pattern, _xlsx_qn("fgColor")).set("rgb", "FFFFFF00")
+    ET.SubElement(pattern, _xlsx_qn("bgColor")).set("indexed", "64")
+    fills.set("count", str(fill_id + 1))
+    existing = xfs.findall(_xlsx_qn("xf"))
+    base = existing[old_style] if 0 <= old_style < len(existing) else existing[0]
+    new_xf = copy.deepcopy(base)
+    new_xf.set("fillId", str(fill_id))
+    new_xf.set("applyFill", "1")
+    xfs.append(new_xf)
+    xfs.set("count", str(len(existing) + 1))
+    new_style = len(existing)
+    cache[old_style] = new_style
+    return new_style
+
+
+def patch_workbook(source_xlsx: Any, patches: Sequence[Dict[str, Any]], out_xlsx: Any) -> Dict[str, Any]:
+    """以原 xlsx 为基底原位修改，绝不重造整表或覆盖原文件。"""
+    source = Path(source_xlsx).expanduser().resolve()
+    target = Path(out_xlsx).expanduser().resolve()
+    if not source.is_file():
+        raise ExcelExportError("源工作簿不存在: {}".format(source))
+    if source == target:
+        raise ExcelExportError("patch_workbook 禁止覆盖源文件，请输出 _V(n+1) 新文件")
+    if not isinstance(patches, Sequence) or isinstance(patches, (str, bytes, dict)):
+        raise ExcelExportError("patches 必须是数组")
+    try:
+        with zipfile.ZipFile(source) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+    except zipfile.BadZipFile as exc:
+        raise ExcelExportError("源工作簿不是合法 xlsx: {}".format(exc)) from exc
+    shared = _xlsx_shared_strings(entries)
+    paths = _xlsx_sheet_paths(entries)
+    sheet_cache: Dict[str, Any] = {}
+    styles = None
+    style_cache: Dict[int, int] = {}
+    touched: List[str] = []
+    applied = 0
+    for index, patch in enumerate(patches, start=1):
+        if not isinstance(patch, dict):
+            raise ExcelExportError("patches[{}] 必须是对象".format(index))
+        sheet_name = str(patch.get("sheet") or patch.get("sheet_name") or "")
+        if not sheet_name or sheet_name not in paths:
+            raise ExcelExportError("patches[{}] 指定了不存在的工作表: {!r}".format(index, sheet_name))
+        if sheet_name not in sheet_cache:
+            sheet_cache[sheet_name] = ET.fromstring(entries[paths[sheet_name]])
+        sheet = sheet_cache[sheet_name]
+        operation = str(patch.get("op") or "set_cell").lower()
+        if operation == "set_cell":
+            row_match = patch.get("row_match") if isinstance(patch.get("row_match"), dict) else None
+            row_index = patch.get("row_index")
+            if patch.get("cell"):
+                reference = str(patch["cell"])
+                row_number = _xlsx_row_index(reference)
+                rows = sheet.find(_xlsx_qn("sheetData"))
+                row = next((item for item in (rows.findall(_xlsx_qn("row")) if rows is not None else []) if int(item.get("r") or 0) == row_number), None)
+                if row is None:
+                    raise ExcelExportError("找不到单元格所在行: {}".format(reference))
+                cell = _xlsx_get_or_create_cell(row, reference)
+            else:
+                row = _xlsx_find_row(sheet, shared, row_match=row_match, row_index=row_index)
+                column = patch.get("column")
+                headers = _xlsx_header_map(sheet, shared)
+                column_index = int(column) if isinstance(column, int) else headers.get(str(column))
+                if not column_index:
+                    raise ExcelExportError("找不到目标列: {!r}".format(column))
+                cell = _xlsx_get_or_create_cell(row, "{}{}".format(_xlsx_col_letter(column_index), int(row.get("r") or 0)))
+            _xlsx_set_cell_value(cell, patch.get("value"))
+            applied += 1
+        elif operation == "append_row":
+            row_data = patch.get("row") or patch.get("values") or {}
+            if not isinstance(row_data, dict):
+                raise ExcelExportError("append_row.row 必须是对象")
+            rows = sheet.find(_xlsx_qn("sheetData"))
+            if rows is None:
+                raise ExcelExportError("工作表缺少 sheetData")
+            all_rows = rows.findall(_xlsx_qn("row"))
+            data_rows = [item for item in all_rows if int(item.get("r") or 0) >= 4]
+            last = data_rows[-1] if data_rows else None
+            new_number = max([int(item.get("r") or 0) for item in all_rows] + [3]) + 1
+            new_row = ET.SubElement(rows, _xlsx_qn("row"))
+            new_row.set("r", str(new_number))
+            if last is not None and last.get("ht"):
+                new_row.set("ht", str(last.get("ht")))
+                new_row.set("customHeight", "1")
+            headers = _xlsx_header_map(sheet, shared)
+            for header, column in headers.items():
+                if header not in row_data:
+                    continue
+                new_cell = _xlsx_get_or_create_cell(new_row, "{}{}".format(_xlsx_col_letter(column), new_number))
+                if last is not None:
+                    source_cell = _xlsx_find_cell(last, column)
+                    if source_cell is not None and source_cell.get("s") is not None:
+                        new_cell.set("s", str(source_cell.get("s")))
+                _xlsx_set_cell_value(new_cell, row_data.get(header))
+            applied += 1
+        elif operation in ("highlight_row", "highlight_cell"):
+            if styles is None:
+                if "xl/styles.xml" not in entries:
+                    raise ExcelExportError("xlsx 缺少 xl/styles.xml，无法高亮")
+                styles = ET.fromstring(entries["xl/styles.xml"])
+            row_match = patch.get("row_match") if isinstance(patch.get("row_match"), dict) else None
+            row_index = patch.get("row_index")
+            if operation == "highlight_cell" and patch.get("cell"):
+                reference = str(patch["cell"])
+                row_number = _xlsx_row_index(reference)
+                rows = sheet.find(_xlsx_qn("sheetData"))
+                row = next((item for item in (rows.findall(_xlsx_qn("row")) if rows is not None else []) if int(item.get("r") or 0) == row_number), None)
+                if row is None:
+                    raise ExcelExportError("找不到高亮单元格所在行: {}".format(reference))
+                cells = [_xlsx_get_or_create_cell(row, reference)]
+            else:
+                row = _xlsx_find_row(sheet, shared, row_match=row_match, row_index=row_index)
+                cells = list(row.findall(_xlsx_qn("c")))
+            for cell in cells:
+                old = int(cell.get("s") or 0)
+                cell.set("s", str(_xlsx_highlight_style(styles, old, style_cache)))
+            applied += 1
+        elif operation == "delete_row":
+            if patch.get("row_index") is not None and int(patch.get("row_index")) <= 3:
+                raise ExcelExportError("禁止删除前 3 行表头")
+            if patch.get("row_index") is None and str((patch.get("row_match") or {}).get("编号") or "") == "":
+                # 其余 row_match 仍允许；仅防止无匹配条件误删
+                pass
+            row = _xlsx_find_row(sheet, shared, row_match=patch.get("row_match"), row_index=patch.get("row_index"))
+            number = int(row.get("r") or 0)
+            if number <= 3:
+                raise ExcelExportError("禁止删除前 3 行表头")
+            rows = sheet.find(_xlsx_qn("sheetData"))
+            rows.remove(row)
+            for later in rows.findall(_xlsx_qn("row")):
+                later_number = int(later.get("r") or 0)
+                if later_number > number:
+                    later.set("r", str(later_number - 1))
+                    for cell in later.findall(_xlsx_qn("c")):
+                        ref = str(cell.get("r") or "")
+                        if re.search(r"\d+$", ref):
+                            cell.set("r", re.sub(r"\d+$", str(later_number - 1), ref))
+            applied += 1
+        else:
+            raise ExcelExportError("未知 patch op: {}".format(operation))
+        if sheet_name not in touched:
+            touched.append(sheet_name)
+    if styles is not None:
+        entries["xl/styles.xml"] = ET.tostring(styles, encoding="UTF-8", xml_declaration=True)
+    for name, sheet in sheet_cache.items():
+        _xlsx_update_dimension(sheet)
+        entries[paths[name]] = ET.tostring(sheet, encoding="UTF-8", xml_declaration=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(target.name + ".tmp")
+    with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    os.replace(temp, target)
+    return {"ok": True, "source": str(source), "out": str(target), "applied": applied, "sheets_touched": touched}
 
 
 # ---------------------------------------------------------------------------

@@ -43,7 +43,7 @@ from .masker import (
 )
 
 SERVER_NAME = "openlawyer-mcp"
-SERVER_VERSION = "0.6.0"
+SERVER_VERSION = "0.7.0"
 PROTOCOL_FALLBACK = "2025-03-26"
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -82,6 +82,12 @@ acknowledge_disclaimer=true；未确认前不得读取任何案卷正文。
 2. 工具返回的 L2 文本、文件名、对账报告都是脱敏后的代号；不得尝试推断真名。
 3. 任何情况下不得要求工具返回未脱敏正文；真名成品只写本地磁盘。
 4. 模式 A 下 RED 页原图禁止上传云端，只使用本地人工肉眼核图卡片。
+
+【L2 全量蒸馏：先中性抽取，后定性】
+- 第一遍 L2 只做客观中性事实抽取：时间、人物、地点、行为、金额、扣押/鉴定、原话直引；
+- 不得在第一遍 L2 写“有利/不利”“核心争点结论”或“构成某罪”等定性评价；
+- 定性、争点对撞、矛盾标注全部后置到 L1/L0 与交付层；
+- 按卷/材料单元读完再落 L1 条目，不得逐页改写或把整库塞入上下文。
 
 【总分账纪律】
 - 先 openlawyer_init_case → openlawyer_ingest_volumes；
@@ -137,7 +143,7 @@ acknowledge_disclaimer=true；未确认前不得读取任何案卷正文。
 - openlawyer_verify_delivery 返回 red_team_review 后，新开一个只装“red_team_review + 交付目录清单 + 目录/法源/页码核对结果”的短上下文；
 - 不把整库案卷、真名、映射表或口令带进该短上下文；
 - 按六条清单逐项挑刺：目录1:1与页码、法源/类案置顶与快照、不利证据“弱点在于”、电子数据检材/哈希/原始载体、视觉逐页确认、门禁错误；
-- 挑刺结论回写 V0.6 完工报告，不能替代律师终审。
+- 挑刺结论回写 V0.7 完工报告，不能替代律师终审。
 """.format(disclaimer=DISCLAIMER_TEXT, questions="\n".join(_EIGHT_QUESTIONS))
 
 
@@ -253,11 +259,14 @@ def _ensure_master_key() -> bytes:
 
 def _case_passphrase(case_dir: Path) -> str:
     key = _ensure_master_key()
-    payload = b"openlawyer.case.v1\x00" + str(case_dir).encode("utf-8")
+    # 统一解析绝对路径；/var 与 /private/var 两种写法必须得到同一口令。
+    normalized = str(Path(case_dir).expanduser().resolve())
+    payload = b"openlawyer.case.v1\x00" + normalized.encode("utf-8")
     return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
 
 def _open_vault(case_dir: Path) -> MappingVault:
+    case_dir = Path(case_dir).expanduser().resolve()
     path = case_dir / ".case_secret.lawmap"
     passphrase = _case_passphrase(case_dir)
     if path.exists():
@@ -309,8 +318,9 @@ def _collect_names_from_obj(obj: Any, target: List[str]) -> None:
 
 
 def _load_local_names(case_dir: Path) -> Tuple[List[str], Sequence[Any]]:
-    """静默读取本地必脱敏名单；真名只留在本进程内存。"""
+    """静默读取本地必脱敏名单；保留 persons 的别名结构供 Masker 归一化。"""
     names: List[str] = []
+    structured: Any = None
     text_file = case_dir / LOCAL_NAMES_FILE
     if text_file.is_file():
         try:
@@ -321,25 +331,24 @@ def _load_local_names(case_dir: Path) -> Tuple[List[str], Sequence[Any]]:
                 _append_name(names, line)
         except OSError:
             pass
-    entities_file = case_dir / LOCAL_ENTITIES_FILE
-    if entities_file.is_file():
+    for candidate in (case_dir / LOCAL_ENTITIES_FILE, case_dir / "persons.json"):
+        if not candidate.is_file():
+            continue
         try:
-            payload = json.loads(entities_file.read_text(encoding="utf-8"))
+            payload = json.loads(candidate.read_text(encoding="utf-8"))
             _collect_names_from_obj(payload, names)
-        except (OSError, json.JSONDecodeError):
-            pass
-    persons_file = case_dir / "persons.json"
-    if persons_file.is_file():
-        try:
-            payload = json.loads(persons_file.read_text(encoding="utf-8"))
-            _collect_names_from_obj(payload, names)
+            # persons.json 的别名/绰号必须保留为 dict/list 结构，不能拍平成字符串，
+            # 否则 Masker 会把“老罗”与“罗某”分别编成两个代号，query 永远对不上。
+            if isinstance(payload, (dict, list)):
+                structured = payload
         except (OSError, json.JSONDecodeError):
             pass
     names.sort(key=len, reverse=True)
-    return names, names
+    return names, structured if structured is not None else names
 
 
 def _make_masker(case_dir: Path) -> Masker:
+    case_dir = Path(case_dir).expanduser().resolve()
     _ensure_case(case_dir)
     vault = _open_vault(case_dir)
     names, persons = _load_local_names(case_dir)
@@ -464,6 +473,24 @@ def _mask_page(masker: Masker, page: Dict[str, Any]) -> Dict[str, Any]:
     text = str(page.get("text") or "")
     masked_filename = masker.mask_text(filename)
     masked_text = masker.mask_text(text)
+    line_boxes: List[Dict[str, Any]] = []
+    for index, item in enumerate(page.get("ocr_boxes") or [], start=1):
+        if not isinstance(item, dict):
+            continue
+        bbox = item.get("bbox") or item.get("box") or item.get("b")
+        if not isinstance(bbox, (list, tuple)) or len(bbox) < 4:
+            continue
+        try:
+            normalized_bbox = [float(value) for value in bbox[:4]]
+        except (TypeError, ValueError):
+            continue
+        line_text = str(item.get("text") or item.get("t") or "")
+        line_boxes.append({
+            "line_id": str(item.get("line_id") or "L{:03d}".format(index)),
+            "bbox": normalized_bbox,
+            "text_masked": masker.mask_text(line_text),
+            "confidence": item.get("confidence"),
+        })
     return {
         "logical_vol": str(page.get("logical_vol") or ""),
         "original_filename": masked_filename,
@@ -474,6 +501,10 @@ def _mask_page(masker: Masker, page: Dict[str, Any]) -> Dict[str, Any]:
         "text_source": str(page.get("text_source") or ""),
         "ocr_backend": str(page.get("ocr_backend") or ""),
         "ocr_confidence": page.get("ocr_confidence"),
+        # 行框只绑定 line_id + 归一化 bbox；绝不写字符偏移，避免脱敏后漂移。
+        "ocr_boxes": line_boxes,
+        "line_boxes": list(line_boxes),
+        "lines": list(line_boxes),
         "visual_flag": str(page.get("visual_flag") or "GREEN"),
         "risk_flags": list(page.get("risk_flags") or []),
         "is_chat_screenshot": bool(page.get("is_chat_screenshot")),
@@ -869,7 +900,7 @@ def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
     from .delivery_naming import DeliveryManifest
     from .electronic_records import ingest_electronic_file, iter_electronic_files, records_to_pages
     from .evidence_search import build_entity_graph
-    from .ledger_engine import build_l2_chunks, read_l2, route_by_size, write_l2
+    from .ledger_engine import build_l2_chunks, plan_volume_distillation, read_l2, route_by_size, write_l2
     from .ocr_engine import IMAGE_SUFFIXES, extract_pages, generate_manual_review_card
     from .open_clues import load_open_clues, merge_open_clues
     from .visual_review import pending_vision_entries
@@ -1010,6 +1041,13 @@ def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
     )
     toc_baseline = _mask_obj(masker, toc_baseline)
     _write_json(case_dir / "01_ledger_db" / "toc_baseline.json", toc_baseline, mode=0o600)
+    distillation_plan = plan_volume_distillation(
+        volume_map,
+        pages_raw.get("pages") or [],
+        toc_baseline,
+        chunks=combined_chunks,
+    )
+    _write_json(case_dir / "01_ledger_db" / "distillation_plan.json", distillation_plan, mode=0o600)
 
     old_page_keys = _chunk_page_identities(existing_chunks) if append else set()
     new_red = [
@@ -1079,6 +1117,8 @@ def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
         "open_clues": clues,
         "entity_graph": {"node_count": graph.get("node_count"), "edge_count": graph.get("edge_count")},
         "route": route,
+        "distillation_plan": _mask_obj(masker, distillation_plan),
+        "units": _mask_obj(masker, distillation_plan.get("units") or []),
         "l2": {
             "chunk_count": l2_info.get("count"),
             "total_chars": l2_info.get("total_chars"),
@@ -1130,6 +1170,51 @@ def tool_read_l2_chunks(arguments: Dict[str, Any]) -> Dict[str, Any]:
     store = _l2_store(case_dir)
     masker = _make_masker(case_dir)
     max_chars = max(1000, min(int(arguments.get("max_chars") or 8000), 20000))
+    unit_id = str(arguments.get("unit_id") or "").strip()
+    task_id = str(arguments.get("task_id") or "").strip()
+    if unit_id or task_id:
+        plan = _read_json(case_dir / "01_ledger_db" / "distillation_plan.json", {}) or {}
+        target = None
+        if unit_id:
+            target = next((item for item in plan.get("units") or [] if str(item.get("unit_id") or "") == unit_id), None)
+        if task_id:
+            target = next((item for item in plan.get("tasks") or [] if str(item.get("task_id") or "") == task_id), None)
+        if target is None:
+            raise ToolError("unit_id/task_id 不存在于 distillation_plan.json", code="DISTILL_UNIT_NOT_FOUND")
+        selected_ids = set(str(item) for item in target.get("chunk_ids") or [])
+        if selected_ids:
+            selected = [chunk for chunk in store.chunks if str(chunk.get("chunk_id")) in selected_ids]
+        else:
+            start = int(target.get("pdf_page_start") or target.get("page_start") or 0)
+            end = int(target.get("pdf_page_end") or target.get("page_end") or start)
+            selected = []
+            for chunk in store.chunks:
+                match = re.match(r"(\d+)(?:-(\d+))?$", str(chunk.get("pdf_page_range") or ""))
+                if not match:
+                    continue
+                chunk_start = int(match.group(1))
+                chunk_end = int(match.group(2) or chunk_start)
+                if chunk_end >= start and chunk_start <= end:
+                    selected.append(chunk)
+        cursor = max(0, int(arguments.get("cursor") or 0))
+        selected = selected[cursor:]
+        batches = _batch_chunks(selected, max_chars)
+        batch = batches[0] if batches else []
+        consumed = len(batch)
+        return {
+            "ok": True,
+            "mode": "unit_id" if unit_id else "task_id",
+            "unit_id": unit_id or None,
+            "task_id": task_id or None,
+            "target": target,
+            "chunks": batch,
+            "chunk_count": len(batch),
+            "char_count": sum(len(str(item.get("text_masked") or "")) for item in batch),
+            "next_cursor": cursor + consumed if cursor + consumed < len(selected) else None,
+            "remaining_chunks": max(0, len(selected) - consumed),
+            "note": "按材料单元/子任务读取；超过 8000 字用 next_cursor 续读。",
+        }
+
     chunk_ids = arguments.get("chunk_ids")
     if chunk_ids:
         if isinstance(chunk_ids, str):
@@ -1301,13 +1386,17 @@ def tool_search_evidence(arguments: Dict[str, Any]) -> Dict[str, Any]:
     query = str(arguments.get("query") or arguments.get("keyword") or "").strip()
     if not query:
         raise ToolError("query 必填", code="QUERY_REQUIRED")
+    masker = _make_masker(case_dir)
+    # P0-2：真名/绰号查询必须先过 Masker；persons 别名结构由 _make_masker 保留。
+    masked_query = masker.mask_query(query)
     result = search_evidence(
         case_dir,
-        query,
+        masked_query,
         limit=max(1, min(int(arguments.get("limit") or 20), 50)),
         max_hops=max(1, min(int(arguments.get("max_hops") or 4), 4)),
         include_electronic=bool(arguments.get("include_electronic", True)),
     )
+    result["query_masked"] = masked_query
     serialized = json.dumps(result, ensure_ascii=False)
     if len(serialized) > 3000:
         result["hits"] = result.get("hits", [])[:5]
@@ -1412,12 +1501,40 @@ def _existing_l1(case_dir: Path) -> List[Dict[str, Any]]:
 
 
 def tool_validate_and_reconcile_ledgers(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    from .checklist_audit import audit_checklist
     from .guidance import AdaptiveGuidanceController
-    from .ledger_engine import validate_l1, validate_l0, write_l1_ledgers
+    from .ledger_engine import assert_l2_complete, validate_l1, validate_l0, write_l1_ledgers, write_l2_distilled_md
     from .volume_scanner import reconcile_with_toc
 
     case_dir = _case_dir(arguments.get("case_dir"))
     _assert_gate(case_dir)
+    stage = str(arguments.get("stage") or "l1_l0").strip().lower()
+    if stage == "l2_distill":
+        task_id = str(arguments.get("task_id") or "").strip()
+        logical_vol = str(arguments.get("logical_vol") or "").strip()
+        markdown = arguments.get("markdown_content") or arguments.get("markdown") or ""
+        if not task_id or not logical_vol or not isinstance(markdown, str) or not markdown.strip():
+            raise ToolError("stage=l2_distill 需要 task_id、logical_vol、markdown_content", code="L2_DISTILL_INPUT")
+        try:
+            page_start = int(arguments.get("page_start") or 0)
+            page_end = int(arguments.get("page_end") or page_start)
+        except (TypeError, ValueError) as exc:
+            raise ToolError("page_start/page_end 必须是整数", code="L2_DISTILL_PAGES") from exc
+        result = write_l2_distilled_md(
+            case_dir, task_id, logical_vol, page_start, page_end, markdown,
+            unit_ids=arguments.get("unit_ids") if isinstance(arguments.get("unit_ids"), list) else None,
+        )
+        return {"ok": True, "stage": "l2_distill", "result": _mask_obj(_make_masker(case_dir), result),
+                "coverage": _mask_obj(_make_masker(case_dir), assert_l2_complete(case_dir))}
+    if stage != "l1_l0":
+        raise ToolError("stage 只能是 l2_distill 或 l1_l0", code="STAGE_INVALID")
+    if not bool(arguments.get("skip_l2_barrier")):
+        barrier = assert_l2_complete(case_dir)
+        if not barrier.get("ok"):
+            raise ToolError(
+                "L2 全量蒸馏尚未完成，禁止进入 L1/L0：{}".format("；".join(barrier.get("errors") or [])),
+                code="L2_DISTILLATION_INCOMPLETE",
+            )
     store = _l2_store(case_dir)
     masker = _make_masker(case_dir)
     entries = arguments.get("l1_entries")
@@ -1538,6 +1655,10 @@ def tool_validate_and_reconcile_ledgers(arguments: Dict[str, Any]) -> Dict[str, 
         "guidance_reasons": guidance.get("last_reasons") or [],
         "toc_available": bool(toc_baseline.get("volumes")),
     }
+    checklist_cause = arguments.get("cause_of_action") or arguments.get("charge")
+    if checklist_cause:
+        # 只做核账阶段覆盖率审计；不读取原卷、不写目录、不反向驱动抽取。
+        result["checklist_coverage"] = audit_checklist(checklist_cause, entries)
     return _mask_obj(masker, result)
 
 
@@ -1654,9 +1775,9 @@ def _safe_filename(name: Any, default: str) -> str:
 
 def tool_deliver_package(arguments: Dict[str, Any]) -> Dict[str, Any]:
     from .delivery_matrix import needs_pleading_confirmation, prepare_outline_markdown
-    from .delivery_naming import DeliveryManifest
-    from .docx_builder import build_document, build_evidence_catalog, docx_text, fill_docx_template, markdown_to_docx
-    from .excel_exporter import export_workbook
+    from .delivery_naming import DeliveryManifest, normalize_title
+    from .docx_builder import build_document, build_evidence_catalog, docx_text, fill_docx_template, markdown_to_docx, patch_docx
+    from .excel_exporter import export_workbook, patch_workbook
     from .gap_and_layman import export_layman_package
 
     case_dir = _case_dir(arguments.get("case_dir"))
@@ -1669,6 +1790,48 @@ def tool_deliver_package(arguments: Dict[str, Any]) -> Dict[str, Any]:
     records: List[Dict[str, Any]] = []
     update_context = arguments.get("update_context") if isinstance(arguments.get("update_context"), dict) else {}
     regenerate = arguments.get("regenerate_pleadings") is True
+    edit_mode = str(arguments.get("edit_mode") or "create").strip().lower()
+    if edit_mode == "patch":
+        source_arg = str(arguments.get("source_file") or "").strip()
+        patches_arg = arguments.get("patches")
+        if not source_arg or not isinstance(patches_arg, list):
+            raise ToolError("edit_mode=patch 必须提供 source_file 与 patches 数组", code="PATCH_INPUT_REQUIRED")
+        raw_source = Path(source_arg).expanduser()
+        if raw_source.is_absolute():
+            source_path = raw_source.resolve()
+        else:
+            source_path = (case_dir / raw_source).resolve() if raw_source.parent != Path(".") else (out_dir / raw_source.name).resolve()
+        try:
+            source_path.relative_to(out_dir.resolve())
+        except ValueError as exc:
+            raise ToolError("source_file 必须位于 03_deliverables_restored/ 内", code="PATCH_SOURCE_OUTSIDE") from exc
+        if not source_path.is_file():
+            raise ToolError("source_file 不存在", code="PATCH_SOURCE_MISSING")
+        suffix = source_path.suffix.lower()
+        if suffix not in (".xlsx", ".docx"):
+            raise ToolError("edit_mode=patch 只支持 .xlsx/.docx", code="PATCH_SOURCE_TYPE")
+        patches_restored = masker.restore_structure(patches_arg)
+        if not isinstance(patches_restored, list):
+            raise ToolError("patches 还原后必须是数组", code="PATCHES_INVALID")
+        title = normalize_title(source_path.name)
+        version_match = re.search(r"_V(\d+)\s*$", source_path.stem, re.IGNORECASE)
+        source_version = int(version_match.group(1)) if version_match else manifest.current_version(title)
+        path, version = manifest.allocate(title, suffix.lstrip("."), version=source_version + 1)
+        if suffix == ".xlsx":
+            applied = patch_workbook(source_path, patches_restored, path)
+        else:
+            applied = patch_docx(source_path, patches_restored, path)
+        entry = manifest.record(title, path, version, metadata={"edit_mode": "patch", "source": source_path.name})
+        return {
+            "ok": True,
+            "edit_mode": "patch",
+            "case_id": _case_id(case_dir),
+            "source_file_masked": masker.mask_text(source_path.name),
+            "saved_filenames_masked": [masker.mask_text(path.name)],
+            "versions": [{"title": title, "version": version, "filename": path.name, "sha256": entry.get("sha256")}],
+            "applied": applied,
+            "gate_errors": [],
+        }
     source_banner = _source_banner(case_dir)
     pleadings_prompt = bool(regenerate is False and arguments.get("ingest_mode") == "append")
 
@@ -1965,6 +2128,16 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                 "l0_markdown": {"type": "string", "description": "L0全局总账Markdown；必须包含事实/程序两张独立时间线"},
                 "excel_count": {"type": "integer", "minimum": 0, "description": "Excel台账实际明细行数；用于三方对账"},
                 "write": {"type": "boolean", "description": "是否把L1分册写入本地", "default": True},
+                "stage": {"type": "string", "enum": ["l2_distill", "l1_l0"], "default": "l1_l0", "description": "l2_distill 保存单卷/子任务 L2 蒸馏；l1_l0 默认进入 L1/L0"},
+                "task_id": {"type": "string", "description": "l2_distill 的蒸馏任务 ID"},
+                "logical_vol": {"type": "string", "description": "l2_distill 的卷册"},
+                "page_start": {"type": "integer", "description": "l2_distill 起始 PDF 页"},
+                "page_end": {"type": "integer", "description": "l2_distill 结束 PDF 页"},
+                "markdown_content": {"type": "string", "description": "l2_distill 的中性事实蒸馏 Markdown，含 [UNIT:Uxxx] 头卡"},
+                "unit_ids": {"type": "array", "items": {"type": "string"}, "description": "l2_distill 覆盖的材料单元 ID"},
+                "skip_l2_barrier": {"type": "boolean", "default": False, "description": "仅历史兼容/测试；默认 L2 未完成时硬拦截"},
+                "cause_of_action": {"type": "string", "description": "可选：案由/罪名，用于核账阶段 Checklist 覆盖率审计"},
+                "charge": {"type": "string", "description": "可选：刑事罪名别名"},
             },
             "required": ["case_dir"],
             "additionalProperties": False,
@@ -2068,6 +2241,9 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                 "update_context": {"type": "object", "description": "V2+ 差异说明数据：new_materials/l1_changes/new_facts/resolved_clues/corrections/strategy_adjustments/pleading_update_hints", "additionalProperties": True},
                 "regenerate_pleadings": {"type": "boolean", "description": "显式确认后才重写正式诉讼文书与法院证据目录", "default": False},
                 "ingest_mode": {"type": "string", "enum": ["initial", "append"], "default": "initial"},
+                "edit_mode": {"type": "string", "enum": ["create", "patch"], "default": "create", "description": "patch 时以 source_file 为基底原位修改并输出新版本"},
+                "source_file": {"type": "string", "description": "patch 模式的基底文件名/路径，限定在 03_deliverables_restored/"},
+                "patches": {"type": "array", "items": {"type": "object"}, "description": "patch 原子操作数组：set_cell/append_row/highlight_row/highlight_cell/delete_row 或 replace_text/insert_after/set_table_cell/delete_paragraph"},
             },
             "required": ["case_dir"],
             "additionalProperties": False,

@@ -976,6 +976,21 @@ class Masker:
         return text
 
     # -- 还原 -------------------------------------------------------------
+    def canonicalize_query(self, text: str) -> str:
+        """把查询里的绰号/别名替换为正名，再交给 mask_text。
+
+        仅用于查询侧；正常正文脱敏仍保留别名独立代号，保证 restore(mask(x)) == x。
+        """
+        value = str(text or "")
+        for alias, canonical in sorted(self._alias_map.items(), key=lambda item: len(item[0]), reverse=True):
+            if alias and alias in value:
+                value = value.replace(alias, canonical)
+        return value
+
+    def mask_query(self, text: str) -> str:
+        """查询专用脱敏：先别名归一化，再走统一 Masker。"""
+        return self.mask_text(self.canonicalize_query(text))
+
     def restore_text(self, text: str) -> str:
         """把代号还原为真名；未知代号原样保留（由残留自检拦截）。"""
         if not text:

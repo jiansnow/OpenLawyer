@@ -5,7 +5,7 @@
 ------
 ``disclaimer`` / ``intake`` / ``scan-volumes`` / ``mask`` / ``restore`` /
 ``build-l2`` / ``reconcile-toc`` / ``probe`` / ``fetch-law`` / ``register-laws`` /
-``calc`` / ``export-excel`` / ``build-docx`` / ``check-gaps`` / ``verify-delivery``
+``calc`` / ``export-excel`` / ``patch-excel`` / ``patch-docx`` / ``build-docx`` / ``check-gaps`` / ``verify-delivery``
 
 所有命令只做编排：业务逻辑在各自模块中，CLI 不重复实现规则。
 """
@@ -33,12 +33,14 @@ from .docx_builder import (
     docx_text,
     markdown_to_docx,
     fill_docx_template,
+    patch_docx,
     validate_docx,
 )
 from .excel_exporter import (
     ExcelExportError,
     export_blank_workbook,
     export_workbook,
+    patch_workbook,
     validate_xlsx,
 )
 from .gap_and_layman import (
@@ -348,6 +350,22 @@ def _cmd_calc(args: argparse.Namespace) -> int:
     payload = _load_json(args.input, name="calc input")
     result = run_calculation(args.kind, payload)
     _print_result(result)
+    return 0
+
+
+def _cmd_patch_excel(args: argparse.Namespace) -> int:
+    patches = _load_json(args.patches, name="patches")
+    if not isinstance(patches, list):
+        raise SystemExit("patches 必须是 JSON 数组")
+    _print_result(patch_workbook(args.source, patches, args.out))
+    return 0
+
+
+def _cmd_patch_docx(args: argparse.Namespace) -> int:
+    patches = _load_json(args.patches, name="patches")
+    if not isinstance(patches, list):
+        raise SystemExit("patches 必须是 JSON 数组")
+    _print_result(patch_docx(args.source, patches, args.out))
     return 0
 
 
@@ -756,6 +774,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--blank", action="store_true")
     p.add_argument("--calc-sheet", action="store_true")
     p.set_defaults(func=_cmd_export_excel)
+
+    p = sub.add_parser("patch-excel", help="以原 xlsx 为基底原位修补并输出新版本")
+    p.add_argument("--source", required=True)
+    p.add_argument("--patches", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=_cmd_patch_excel)
+
+    p = sub.add_parser("patch-docx", help="以原 docx 为基底原位修补并输出新版本")
+    p.add_argument("--source", required=True)
+    p.add_argument("--patches", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=_cmd_patch_docx)
 
     p = sub.add_parser("build-docx", help="生成标准文书 / 证据目录 / 要素表填格 / 大白话两件套")
     p.add_argument("--kind", required=True, choices=["pleading", "document", "markdown", "evidence-catalog", "fill-template", "layman"])

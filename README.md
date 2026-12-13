@@ -54,6 +54,44 @@ flowchart TD
     O1 & O2 --> S6["Step 6: 三重门禁校验(零残留代号 · 目录1:1无遗漏 · 法条现行有效) + 红军挑刺复核"]
 ```
 
+### V0.7 的同源双投影：AI 读 `.md` 蒸馏库，人看 `.docx/.xlsx` 成品
+
+`01_ledger_db/` 不是临时缓存，而是整个引擎的核心资产：**同一套事实，先投影成 AI 可低 Token 推理的 Markdown / JSONL / SQLite，再投影成律师可直接打开、手改、提交的 Word / Excel**。原卷只读一次；后续检索、争点分析、提纲、台账和诉讼文书都从这份蒸馏库出发。
+
+```text
+<case>/01_ledger_db/
+├── l2_distilled/
+│   ├── L2_卷1_P1-50.md          # 按卷/子任务的中性事实蒸馏底稿（带 [UNIT:U001] 轻量头卡）
+│   └── L2_卷2_P51-100.md
+├── l2_chunks.jsonl               # 100% 脱敏原文切片，L2-00001 起，供精准回溯
+├── l1_evidence_ledgers/
+│   ├── L1_01-01_seq1-80.md       # 分类分账；单册 >10,000 字自动分片，每片 ≤8,000 字
+│   └── L1_02-01_seq81-160.md
+├── l0_master_ledger.md           # ≤6,000 字全局总账；事实/程序两张独立时间线，永不合并
+├── electronic_records.sqlite     # 电子数据先全量脱敏入库，命中行才升入 L2
+├── distillation_plan.json        # 按卷/材料单元的蒸馏任务与 units[] 清单
+├── distillation_manifest.json    # 已完成任务、页码、unit_ids 与落盘路径
+├── page_profile.json             # 零 Token 页面结构探针（可选，供路由与视觉预算）
+└── delivery_manifest.json        # 人类交付件版本、路径与 SHA-256
+```
+
+- **L2 蒸馏库是引擎，不是交付件**：`l2_distilled/*.md` 是模型按卷/子任务读完材料后写下的中性事实底稿；`l2_chunks.jsonl` 是可回溯的脱敏原文底座；`l1_evidence_ledgers/*.md` 与 `l0_master_ledger.md` 是分级索引与全局总账。它们共同保证“AI 不丢事实、低 Token 推理”。
+- **同源双投影**：同一批事实另投影为 `03_deliverables_restored/YYYYMMDD 文书名_Vn.docx/.xlsx`。`.docx/.xlsx` 是给人看的成品，允许律师调列宽、加批注、改正文；`.md` 永远不直接当作人类交付件。
+- **版本只增不覆盖**：人类成品一律 `YYYYMMDD 文书名_Vn.后缀`，`delivery_manifest.json` 记录版本与 SHA-256；旧版和律师手改稿只增不覆盖，需局部改时走原位修补而不是整份重建。
+
+### V0.7 内核升级（当前）
+
+V0.7 在 V0.6 的 L0–L2 总分账、双样式 Excel 与版本化交付之上，补齐“读得全、改得准、检索得回、门禁得住”的六项内核：
+
+1. **原位修补，不重造整表**：`excel_exporter.patch_workbook()` 与 `docx_builder.patch_docx()` 直接解压原 OpenXML，只改目标单元格/段落；保留律师手调列宽、批注、自定义列、页眉页脚、图片和未改段落，源文件 SHA-256 不变，只输出 `_V(n+1)`。MCP 通过 `openlawyer_deliver_package(edit_mode="patch")`、CLI 通过 `patch-excel` / `patch-docx` 接入。
+2. **按卷全量 L2 蒸馏 + 两阶段硬门禁**：`openlawyer_ingest_volumes` 生成 `distillation_plan.json` 与 `units[]`；单卷 ≤50 页且 ≤35,000 字为整卷任务，超限连续无重叠拆子任务。`stage="l2_distill"` 先落 `l2_distilled/L2_<卷册>_P<起>-<止>.md`；`assert_l2_complete()` 校验每卷 100% 页码与 100% 材料单元后，才允许进入 L1/L0，未完成时返回 `L2_DISTILLATION_INCOMPLETE`（历史纯 L2 用例可显式 `skip_l2_barrier=true`）。
+3. **L1 争点 Map-Reduce**：单争点命中 L2 正文 >12,000 字时，`plan_l1_dispute_mapreduce()` 自动切成每批 ≤10,000 字的 Map 子包（中间结论 ≤4,000 字），再按 `reduce_step` 归并；≤12,000 字走 `DIRECT`，避免把整库塞进上下文。
+4. **四路融合多跳检索**：查询先经 `mask_query` 做真名/别名归一化与脱敏；`_tokenize` 使用法律词表 + 金额/代号 + 2/3-gram；`search_evidence` 始终融合 BM25、反向探针、实体图 2–4 跳路径与 SQLite 电子数据，按 chunk_id 去重。统一 `entity_graph.json`、`open_clues.json`，单次返回 ≤3,000 字。
+5. **页面探针与行级坐标**：`page_probe.py` 零 Token 分流 `TEXT` / `TABLE_OR_FORM` / `TEXT_PLUS_OBJECTS` / `FULL_PAGE_IMAGE` / `VISUAL_DEFERRED`；`_mask_page()` 保留 `ocr_boxes` 的 `line_id + bbox`（不存字符偏移）；红色连通域只输出 `red_mark_candidate`、`verified_by=None`，绝不下“指纹/伪造”结论。
+6. **中性抽取与 Checklist 覆盖率审计**：第一遍 L2 只做时间、人物、行为、金额、扣押/鉴定、原话的中性抽取，定性、争点与矛盾后置 L1/L0；核账阶段用 `checklist_audit.py` 的 8 套高频案由要件清单计算 `coverage_rate` 与 `uncovered_elements`，只审计、不反向驱动抽取，不写原卷目录。
+
+> V0.7 本机验收：`PYTHONPATH=src python3 -m unittest discover -s tests -v` 共 **69 项测试 100% PASS**；MCP 工具数严格 **== 10**；全仓隐私扫描无个人路径、真实当事人姓名或密钥。
+
 ### 六大核心亮点
 
 1. **全案种覆盖 & 双核心必出交付：详实《案件提纲》（黄色底纹标冲突）+ 硬编码双样式《全案综合证据总台账.xlsx》**
@@ -75,7 +113,7 @@ flowchart TD
 
 ---
 
-## V0.6 内核升级（当前）
+## V0.6 基础能力（V0.7 继续保留）
 
 - **命名铁律**：所有新建交付件统一为 `YYYYMMDD 文书名_Vn.docx/.xlsx`，版本与 SHA-256 记录在 `01_ledger_db/delivery_manifest.json`，绝不覆盖旧版或律师手改稿；
 - **五类联动**：《案件提纲》无条件出，V2+ 第一节置顶差异说明；台账/核图卡/当事人两件套同步出新版；诉讼文书与法院证据目录默认只提示，`regenerate_pleadings=true` 才出新版；
@@ -87,7 +125,7 @@ flowchart TD
 - **精算**：新增诉讼费、保全费（5,000 元封顶）、执行费；
 - **遥测**：`AdaptiveGuidanceController` 在 `PRO` 与 `GUIDED` 间自动升降档；MCP 工具总数严格 `== 10`。
 
-## V0.6 六大能力详解
+## V0.6 六大基础能力详解
 
 ### 1. 多跳召回控制：不是“关键词搜索”，而是可复核的关系回溯
 

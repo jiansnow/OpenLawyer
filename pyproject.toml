@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openlawyer"
-version = "0.6.0"
+version = "0.7.0"
 description = "全案种本地脱敏与总分账防迷失法律办案引擎（刑事/民商事/劳动/行政/非诉）"
 readme = "README.md"
 requires-python = ">=3.9"

@@ -22,6 +22,7 @@ import datetime as _dt
 import os
 import re
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from xml.sax.saxutils import escape
@@ -42,6 +43,7 @@ __all__ = [
     "build_pleading",
     "build_evidence_catalog",
     "fill_docx_template",
+    "patch_docx",
     "docx_text",
     "validate_docx",
     "sanitize_evidence_for_court",
@@ -1176,6 +1178,262 @@ def fill_docx_template(template_path: Any, fields: Dict[str, Any], out_path: Any
         "filled_count": len(set(filled)),
         "missing_fields": sorted(set(fields_norm) - set(filled)),
     }
+
+
+
+# ---------------------------------------------------------------------------
+# 原位修补（P0-1）：仅改目标 run/段落/表格单元格，完整保留其它 ZIP 成员
+# ---------------------------------------------------------------------------
+
+_W_QN = "{{{}}}".format(W_NS)
+
+
+def _docx_text(paragraph: Any) -> str:
+    return "".join(node.text or "" for node in paragraph.iter(_W_QN + "t"))
+
+
+def _docx_first_rpr(paragraph: Any) -> Any:
+    run = paragraph.find(_W_QN + "r")
+    if run is None:
+        return None
+    props = run.find(_W_QN + "rPr")
+    return copy.deepcopy(props) if props is not None else None
+
+
+def _docx_new_run(paragraph: Any, text: str, rpr: Any = None, highlight: bool = False) -> Any:
+    run = ET.SubElement(paragraph, _W_QN + "r")
+    if rpr is not None:
+        run.append(copy.deepcopy(rpr))
+    props = run.find(_W_QN + "rPr")
+    if props is None:
+        props = ET.SubElement(run, _W_QN + "rPr")
+    if highlight:
+        for old in props.findall(_W_QN + "highlight"):
+            props.remove(old)
+        node = ET.SubElement(props, _W_QN + "highlight")
+        node.set(_W_QN + "val", "yellow")
+    node = ET.SubElement(run, _W_QN + "t")
+    node.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    node.text = text
+    return run
+
+
+def _docx_set_paragraph(paragraph: Any, text: str, *, highlight: bool = False) -> None:
+    props = _docx_first_rpr(paragraph)
+    ppr = paragraph.find(_W_QN + "pPr")
+    for child in list(paragraph):
+        if child is ppr:
+            continue
+        paragraph.remove(child)
+    _docx_new_run(paragraph, text, props, highlight)
+
+
+def _docx_marker_text(text: str, highlight: bool = False) -> Tuple[str, bool]:
+    highlight = highlight or "==" in text or "【冲突" in text or "【未提取" in text
+    clean = re.sub(r"==([^=]+)==", r"\1", str(text or ""))
+    return to_fullwidth_punctuation(clean), highlight
+
+
+def _docx_heading_scope(paragraphs: Sequence[Any], scope: str) -> List[Any]:
+    if not scope:
+        return list(paragraphs)
+    start = None
+    for index, paragraph in enumerate(paragraphs):
+        if scope in _docx_text(paragraph):
+            start = index
+            break
+    if start is None:
+        raise DocxBuildError("找不到 heading_scope: {!r}".format(scope))
+    result = []
+    for paragraph in paragraphs[start + 1:]:
+        style = paragraph.find(_W_QN + "pPr/" + _W_QN + "pStyle")
+        if style is not None and str(style.get(_W_QN + "val") or "").lower().startswith("heading"):
+            break
+        result.append(paragraph)
+    return result
+
+
+def _docx_pick(items: Sequence[Any], index: Any, *, default: int = 0) -> Any:
+    if not items:
+        raise DocxBuildError("目标集合为空")
+    if index is None:
+        return items[default]
+    value = int(index)
+    if 0 <= value < len(items):
+        return items[value]
+    if 1 <= value <= len(items):
+        return items[value - 1]
+    raise DocxBuildError("索引越界: {}".format(index))
+
+
+def _docx_table_cell(table: Any, row_match: Optional[Dict[str, Any]], row_index: Any, col_index: Any, col_name: Any) -> Any:
+    rows = table.findall(_W_QN + "tr")
+    if not rows:
+        raise DocxBuildError("Word 表格没有行")
+    headers = [_docx_text(cell).strip() for cell in rows[0].findall(_W_QN + "tc")]
+    target_row = None
+    if row_match:
+        for row in rows[1:]:
+            cells = row.findall(_W_QN + "tc")
+            ok = True
+            for key, value in row_match.items():
+                if key not in headers:
+                    ok = False
+                    break
+                position = headers.index(key)
+                if position >= len(cells) or _docx_text(cells[position]).strip() != str(value).strip():
+                    ok = False
+                    break
+            if ok:
+                target_row = row
+                break
+    else:
+        target_row = _docx_pick(rows, row_index)
+    if target_row is None:
+        raise DocxBuildError("找不到 Word 表格目标行")
+    cells = target_row.findall(_W_QN + "tc")
+    if col_name is not None:
+        for index, header in enumerate(headers):
+            if header == str(col_name):
+                return _docx_pick(cells, index)
+        raise DocxBuildError("找不到 Word 表格列名: {}".format(col_name))
+    return _docx_pick(cells, col_index)
+
+
+def _docx_set_table_cell(cell: Any, text: str, *, highlight: bool = False) -> None:
+    paragraphs = cell.findall(_W_QN + "p")
+    if not paragraphs:
+        paragraphs = [ET.SubElement(cell, _W_QN + "p")]
+    paragraph = paragraphs[0]
+    for extra in paragraphs[1:]:
+        cell.remove(extra)
+    _docx_set_paragraph(paragraph, text, highlight=highlight)
+
+
+def patch_docx(source_docx: Any, patches: Sequence[Dict[str, Any]], out_docx: Any) -> Dict[str, Any]:
+    """以原 docx 为基底原位修改，保留页边距、页眉页脚、批注、图片与未改段落。"""
+    import xml.etree.ElementTree as ET
+
+    source = Path(source_docx).expanduser().resolve()
+    target = Path(out_docx).expanduser().resolve()
+    if not source.is_file():
+        raise DocxBuildError("源 DOCX 不存在: {}".format(source))
+    if source == target:
+        raise DocxBuildError("patch_docx 禁止覆盖源文件，请输出 _V(n+1) 新文件")
+    if not isinstance(patches, Sequence) or isinstance(patches, (str, bytes, dict)):
+        raise DocxBuildError("patches 必须是数组")
+    for prefix, uri in (("w", W_NS), ("r", R_NS)):
+        try:
+            ET.register_namespace(prefix, uri)
+        except ValueError:
+            pass
+    try:
+        with zipfile.ZipFile(source) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        if "word/document.xml" not in entries:
+            raise DocxBuildError("不是合法 .docx：缺少 word/document.xml")
+        root = ET.fromstring(entries["word/document.xml"])
+    except (zipfile.BadZipFile, ET.ParseError) as exc:
+        raise DocxBuildError("源 DOCX 无法解析: {}".format(exc)) from exc
+    body = root.find(_W_QN + "body")
+    if body is None:
+        raise DocxBuildError("文档缺少 w:body")
+    applied = 0
+    for index, patch in enumerate(patches, start=1):
+        if not isinstance(patch, dict):
+            raise DocxBuildError("patches[{}] 必须是对象".format(index))
+        operation = str(patch.get("op") or "replace_text").lower()
+        if operation == "replace_text":
+            find = str(patch.get("find") or "")
+            if not find:
+                raise DocxBuildError("replace_text 缺少 find")
+            paragraphs = body.findall(".//" + _W_QN + "p")
+            scope = str(patch.get("heading_scope") or "")
+            if scope:
+                paragraphs = _docx_heading_scope(paragraphs, scope)
+            target_paragraph = None
+            if patch.get("paragraph_index") is not None:
+                target_paragraph = _docx_pick(paragraphs, patch.get("paragraph_index"))
+                if find not in _docx_text(target_paragraph):
+                    target_paragraph = None
+            if target_paragraph is None:
+                for paragraph in paragraphs:
+                    if find in _docx_text(paragraph):
+                        target_paragraph = paragraph
+                        break
+            if target_paragraph is None:
+                raise DocxBuildError("找不到 replace_text 目标: {!r}".format(find))
+            text, highlight = _docx_marker_text(str(patch.get("replace") or ""), patch.get("highlight") == "yellow")
+            _docx_set_paragraph(target_paragraph, text, highlight=highlight)
+            applied += 1
+        elif operation == "insert_after":
+            anchor_text = str(patch.get("anchor_text") or "")
+            paragraphs = body.findall(".//" + _W_QN + "p")
+            if patch.get("paragraph_index") is not None:
+                anchor = _docx_pick(paragraphs, patch.get("paragraph_index"))
+            else:
+                anchor = None
+                for paragraph in paragraphs:
+                    if anchor_text and anchor_text in _docx_text(paragraph):
+                        anchor = paragraph
+                        break
+            if anchor is None:
+                raise DocxBuildError("找不到 insert_after 锚点: {!r}".format(anchor_text))
+            text, highlight = _docx_marker_text(str(patch.get("text") or ""), patch.get("highlight") == "yellow")
+            new_paragraph = ET.Element(_W_QN + "p")
+            ppr = anchor.find(_W_QN + "pPr")
+            if ppr is not None:
+                new_paragraph.append(copy.deepcopy(ppr))
+            _docx_new_run(new_paragraph, text, _docx_first_rpr(anchor), highlight)
+            children = list(body)
+            position = children.index(anchor)
+            body.insert(position + 1, new_paragraph)
+            applied += 1
+        elif operation == "set_table_cell":
+            tables = body.findall(".//" + _W_QN + "tbl")
+            table = _docx_pick(tables, patch.get("table_index"))
+            cell = _docx_table_cell(
+                table,
+                patch.get("row_match") if isinstance(patch.get("row_match"), dict) else None,
+                patch.get("row_index"),
+                patch.get("col_index"),
+                patch.get("col_name"),
+            )
+            text, highlight = _docx_marker_text(str(patch.get("value") or ""), patch.get("highlight") == "yellow")
+            _docx_set_table_cell(cell, text, highlight=highlight)
+            applied += 1
+        elif operation == "delete_paragraph":
+            paragraphs = body.findall(".//" + _W_QN + "p")
+            target_paragraph = None
+            if patch.get("paragraph_index") is not None:
+                target_paragraph = _docx_pick(paragraphs, patch.get("paragraph_index"))
+            else:
+                match_text = str(patch.get("match_text") or patch.get("find") or "")
+                for paragraph in paragraphs:
+                    if match_text and match_text in _docx_text(paragraph):
+                        target_paragraph = paragraph
+                        break
+            if target_paragraph is None:
+                raise DocxBuildError("找不到待删除段落")
+            parent = None
+            for candidate in body.iter():
+                if target_paragraph in list(candidate):
+                    parent = candidate
+                    break
+            if parent is None:
+                raise DocxBuildError("待删除段落没有父节点")
+            parent.remove(target_paragraph)
+            applied += 1
+        else:
+            raise DocxBuildError("未知 patch op: {}".format(operation))
+    entries["word/document.xml"] = ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(target.name + ".tmp")
+    with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    os.replace(temp, target)
+    return {"ok": True, "source": str(source), "out": str(target), "applied": applied}
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 ---
 name: openlawyer
 description: 全案种本地脱敏、证据总账、法源门禁与文书交付。
-version: 0.6.0
+version: 0.7.0
 author: Hermes Agent
 license: Apache-2.0
 platforms: [linux, macos, windows]
@@ -77,6 +77,9 @@ python3 -m openlawyer intake --intake <case>/intake.json --answers <answers.json
 │   ├── l0_master_ledger.md
 │   ├── l1_evidence_ledgers/
 │   ├── l2_chunks.jsonl
+│   ├── l2_distilled/              # L2 按卷/子任务蒸馏底稿（带 [UNIT:U001] 头卡）
+│   ├── distillation_plan.json / distillation_manifest.json
+│   ├── page_profile.json
 │   ├── verified_laws.json / verified_cases.json
 │   ├── delivery_manifest.json
 │   ├── electronic_records.sqlite
@@ -120,17 +123,17 @@ python3 -m openlawyer extract-pages <case>/source \
 1. `openlawyer_init_case`：展示免责声明与开工 8 问；确认后写入 intake；
 2. `openlawyer_ingest_volumes`：预扫、拆分卷、OCR、脱敏、L2；
 3. `openlawyer_inspect_visual_pages`：用户逐页确认后返回原生 image 块，识别结果脱敏回写 L2；
-4. `openlawyer_read_l2_chunks`：按 batch 或 chunk_ids 读取，每批 ≤8000 字符；
+4. `openlawyer_read_l2_chunks`：按 batch、chunk_ids 或 `unit_id`/`task_id` 读取，每批 ≤8000 字符，超限给 `next_cursor`；
 5. `openlawyer_search_evidence`：12 组同义词 + BM25 + 2 跳反向探针 + 4 跳实体图 + 电子数据检索；
-6. `openlawyer_validate_and_reconcile_ledgers`：写 L1 分类分账与 L0 全局总账，L1>10000字自动分片；
+6. `openlawyer_validate_and_reconcile_ledgers`：`stage="l2_distill"` 落 L2 蒸馏；默认进入 L1/L0 前先过 `assert_l2_complete` 门禁；L1>10000字自动分片；`cause_of_action`/`charge` 可附 Checklist 覆盖率；
 7. `openlawyer_calculate`：Decimal 精算（含诉讼费、保全费、执行费）；
 8. `openlawyer_legal_research`：法条/类案双检并生成置顶来源声明；
-9. `openlawyer_deliver_package`：版本化命名、五类联动、本地还原写 `.xlsx`/`.docx`；
+9. `openlawyer_deliver_package`：版本化命名、五类联动、本地还原写 `.xlsx`/`.docx`；`edit_mode="patch"` 走原位修补，输出 `_V(n+1)`，绝不覆盖源文件；
 10. `openlawyer_verify_delivery`：三重门禁 + 红军挑刺官复核包。
 
 MCP 参数与返回值不得出现口令、真名清单或未脱敏正文；本机主密钥自动托管。宿主未挂载 MCP 时，无缝回退到 `openlawyer` CLI，流程和门禁不变。
 
-V0.6 新增硬约束：
+V0.6/V0.7 新增硬约束：
 
 - 所有新建交付件一律 `YYYYMMDD 文书名_Vn.后缀`，版本记录在 `01_ledger_db/delivery_manifest.json`；绝不覆盖旧版或律师手改稿；
 - 《案件提纲》（`YYYYMMDD 案件提纲_Vn.docx`）每次入库与每次补材料**无条件必出**，且必须写得**详实透彻，让执业律师单看这一份提纲就能直接吃透全案**（严禁写成简报）：必须完整涵盖 **①案件概况与程序/强制措施时间轴、②全案事实脉络详述与资金履约闭环、③查封/扣押/冻结财物及电子数据提取逐件核查专章（逐件列出扣押物哪些提取了电子数据、哪些未提取，必须写清不能提取或未提取的原因是什么！）、④鉴定意见/审计报告/勘验专项审查（资质、检材链、漏算项与冲突点）、⑤言词供述演变与辨认核查、⑥核心冲突汇总与调取补证清单**；凡遇**证据冲突、前后矛盾、已扣押未提取及原因存疑、检材断链、鉴定差额**，一律用 `==……==`（或 `【冲突：……】`/`【未提取：……】`）在 Word 中渲染**原生黄色荧光底纹**！V2 起第一节必须是“一、本次更新与前版提纲差异说明”；正式诉讼文书/法院证据目录默认只提示，`regenerate_pleadings=true` 才出新版；
@@ -138,7 +141,7 @@ V0.6 新增硬约束：
 - `.csv/.xlsx/.html/.json` 先全量脱敏入 `electronic_records.sqlite`，命中行才进 L2；`补1`、`对方证1`、`法调1`、`电1（机主）` 独立编号；
 - 复杂图片/辨认/印章/手写先看 `pending_vision_pages`；调用 `openlawyer_inspect_visual_pages` 必须用户逐页确认；模式 A 只出人工核图卡；
 - 法条与类案必须用 `openlawyer_legal_research` 登记并置顶来源声明；检索单次返回 ≤3,000 字。
-### V0.6 收尾六项联动（宿主、MCP、CLI 必须同一口径）
+### V0.7 交付联动（宿主、MCP、CLI 必须同一口径）
 
 | 项 | 触发时点 | 必须动作 | 边界 |
 |---|---|---|---|
@@ -151,6 +154,16 @@ V0.6 新增硬约束：
 
 **刑事样式 A《3 讯问与询问笔录》16 列硬锁**：编号统一 `R001...`（辨认 `I001...`、书证/电子数据 `E001...`）；`综合推定第几次` 必须结合首页右上角编号、正文“与上次不一致/之前交代”追问、时间序三维判定，跳号或前次未移送写入《7 证据缺口》；`讯问/询问地点` 与 `办案人及记录人` 分列，办案人列严禁纯数字且必须提取全部办案人员（法定 ≥2 人；仅 1 人或同时间跨地分身自动标排非瑕疵）；严禁 `问数` 列；`核心供述要点` 必须以 `【核心争点结论：……｜首次/稳定/改口/翻供】` 开头；`validate_xlsx` 对列名与上述字段逐行硬校验，缺项即失败。
 
+
+## V0.7 内核升级（开源镜像）
+
+- **同源双投影**：`01_ledger_db/` 下的 `l2_distilled/L2_<卷册>_P<起>-<止>.md`、`l1_evidence_ledgers/L1_*.md`、`l0_master_ledger.md`、`l2_chunks.jsonl`、`electronic_records.sqlite` 是 AI 读取的核心蒸馏库；`03_deliverables_restored/` 的 `.docx/.xlsx` 是同一事实的人类投影。`.md` 不当人类成品，`.docx/.xlsx` 只增不覆盖。
+- **原位修补**：`excel_exporter.patch_workbook()` / `docx_builder.patch_docx()` 只改目标 OpenXML 节点，保留列宽、批注、自定义列、页眉页脚、图片与未改段落；源文件 SHA-256 不变，输出 `_V(n+1)`。MCP 用 `openlawyer_deliver_package(edit_mode="patch")`，CLI 用 `patch-excel`/`patch-docx`。
+- **按卷全量 L2 蒸馏**：`openlawyer_ingest_volumes` 生成 `distillation_plan.json` 与 `units[]`；单卷 ≤50 页且 ≤35,000 字为 `DISTILL-<卷册>`，超限连续无重叠拆 `DISTILL-<卷册>-1 [P1-50]` 等。`stage="l2_distill"` 落 `l2_distilled/*.md`（80–120 字 `[UNIT:U001 | ...]` 头卡）并更新 `distillation_manifest.json`；默认 `stage="l1_l0"` 必须先过 `assert_l2_complete()`，未完成报 `L2_DISTILLATION_INCOMPLETE`。历史纯 L2 用例显式 `skip_l2_barrier=true`。
+- **L1 争点 Map-Reduce**：命中 L2 正文 >12,000 字时 `plan_l1_dispute_mapreduce()` 返回 `MAP_REDUCE`，每批 ≤10,000 字、中间结论 ≤4,000 字、分片 `L1_<争点ID>-<序号>_<子范围>.md`；≤12,000 字为 `DIRECT`。
+- **四路融合检索**：`openlawyer_search_evidence` 查询先过 `mask_query`（真名/别名归一化），BM25（法律词表＋2/3-gram）＋反向探针＋实体图 2–4 跳＋SQLite 电子数据始终合并；单次 ≤3,000 字。
+- **页面探针**：`page_probe.py` 零 Token 分流 `TEXT`/`TABLE_OR_FORM`/`TEXT_PLUS_OBJECTS`/`FULL_PAGE_IMAGE`/`VISUAL_DEFERRED`；`_mask_page()` 保留 `ocr_boxes` 的 `line_id + bbox`，不存字符偏移；红色印记只输出 `red_mark_candidate`、`verified_by=None`。
+- **中性抽取与 Checklist**：第一遍 L2 只做客观事实抽取，不写有利/不利或罪名定性；核账阶段用 `checklist_audit.py` 的 8 套高频案由清单计算覆盖率，未命中优雅跳过，不反向驱动抽取、不改原卷目录。
 
 ## 标准流程
 

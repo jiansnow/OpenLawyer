@@ -51,6 +51,15 @@ __all__ = [
     "L0_MAX_CHARS",
     "L1_LEDGER_MAX_CHARS",
     "L1_SHARD_MAX_CHARS",
+    "VOLUME_SINGLE_TASK_MAX_PAGES",
+    "VOLUME_SINGLE_TASK_MAX_CHARS",
+    "L1_DISPUTE_CONTEXT_BUDGET",
+    "L1_MAP_BATCH_MAX_CHARS",
+    "L1_MAP_SUMMARY_MAX_CHARS",
+    "plan_volume_distillation",
+    "write_l2_distilled_md",
+    "assert_l2_complete",
+    "plan_l1_dispute_mapreduce",
     "VISUAL_FLAGS",
     "L2_REQUIRED_FIELDS",
     "LedgerError",
@@ -77,6 +86,11 @@ CHUNK_MAX_CHARS = 8_000
 L0_MAX_CHARS = 6_000
 L1_LEDGER_MAX_CHARS = 10_000
 L1_SHARD_MAX_CHARS = 8_000
+VOLUME_SINGLE_TASK_MAX_PAGES = 50
+VOLUME_SINGLE_TASK_MAX_CHARS = 35_000
+L1_DISPUTE_CONTEXT_BUDGET = 12_000
+L1_MAP_BATCH_MAX_CHARS = 10_000
+L1_MAP_SUMMARY_MAX_CHARS = 4_000
 
 VISUAL_FLAGS = ("GREEN", "YELLOW", "RED")
 _FLAG_RANK = {"GREEN": 0, "YELLOW": 1, "RED": 2}
@@ -289,6 +303,454 @@ def _normalize_page(page: Dict[str, Any]) -> Dict[str, Any]:
         "visual_flag": max_visual_flag(page.get("visual_flag")),
         "notes": page.get("notes") or "",
     }
+
+
+
+
+# ---------------------------------------------------------------------------
+# P0-3：按卷/材料单元全量蒸馏规划、L2 落盘与两阶段门禁
+# ---------------------------------------------------------------------------
+
+
+def _volume_items(volume_map: Any) -> List[Dict[str, Any]]:
+    if isinstance(volume_map, dict):
+        values = volume_map.get("volumes") or volume_map.get("items") or []
+    elif isinstance(volume_map, (list, tuple)):
+        values = list(volume_map)
+    else:
+        values = []
+    return [dict(item) for item in values if isinstance(item, dict)]
+
+
+def _page_number(page: Dict[str, Any]) -> int:
+    for key in ("pdf_page", "pdf_page_start", "pdf_start_page"):
+        try:
+            value = int(page.get(key))
+            if value > 0:
+                return value
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
+def _page_inner_number(page: Dict[str, Any]) -> int:
+    for key in ("inner_page", "inner_page_start", "inner_start_page"):
+        try:
+            value = int(page.get(key))
+            if value > 0:
+                return value
+        except (TypeError, ValueError):
+            continue
+    return _page_number(page)
+
+
+def _page_chars(page: Dict[str, Any]) -> int:
+    try:
+        explicit = int(page.get("char_count"))
+        if explicit >= 0:
+            return explicit
+    except (TypeError, ValueError):
+        pass
+    return len(str(page.get("text_masked") or page.get("text") or ""))
+
+
+def _toc_units(toc_baseline: Any, volume_map: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    entries: List[Dict[str, Any]] = []
+    if isinstance(toc_baseline, dict):
+        volumes = toc_baseline.get("volumes")
+        if isinstance(volumes, dict):
+            for volume_name, payload in volumes.items():
+                for entry in (payload or {}).get("entries") or []:
+                    copied = dict(entry)
+                    copied.setdefault("logical_vol", volume_name)
+                    entries.append(copied)
+        elif isinstance(volumes, list):
+            entries.extend(item for item in volumes if isinstance(item, dict))
+        if not entries and isinstance(toc_baseline.get("entries"), list):
+            entries.extend(item for item in toc_baseline["entries"] if isinstance(item, dict))
+    offsets = {
+        str(item.get("logical_vol") or ""): int(item.get("front_offset") or 0)
+        for item in volume_map
+    }
+    result: List[Dict[str, Any]] = []
+    for entry in entries:
+        volume = str(entry.get("logical_vol") or entry.get("volume") or "")
+        if not volume:
+            continue
+        start = entry.get("pdf_page_start", entry.get("pdf_start_page"))
+        end = entry.get("pdf_page_end", entry.get("pdf_end_page"))
+        inner_start = entry.get("inner_page_start", entry.get("inner_page") or entry.get("inner_start_page"))
+        inner_end = entry.get("inner_page_end", entry.get("inner_page") or entry.get("inner_end_page"))
+        try:
+            if start is None and inner_start is not None:
+                start = int(inner_start) + offsets.get(volume, 0)
+            if end is None and inner_end is not None:
+                end = int(inner_end) + offsets.get(volume, 0)
+            start_i = int(start) if start not in (None, "") else 0
+            end_i = int(end) if end not in (None, "") else start_i
+        except (TypeError, ValueError):
+            start_i, end_i = 0, 0
+        if end_i < start_i:
+            start_i, end_i = end_i, start_i
+        result.append({
+            "name": str(entry.get("name") or entry.get("material_name") or entry.get("title") or "材料"),
+            "evidence_type": str(entry.get("evidence_type") or entry.get("证据种类") or "其他"),
+            "logical_vol": volume,
+            "pdf_page_start": start_i,
+            "pdf_page_end": end_i,
+            "inner_page_start": int(inner_start) if str(inner_start or "").isdigit() else start_i,
+            "inner_page_end": int(inner_end) if str(inner_end or "").isdigit() else end_i,
+            "char_count": 0,
+            "chunk_ids": [],
+            "status": "pending",
+        })
+    return result
+
+
+def plan_volume_distillation(
+    volume_map: Any,
+    pages: Sequence[Dict[str, Any]],
+    toc_baseline: Any = None,
+    *,
+    chunks: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """按卷页数与字符预算生成全量 L2 蒸馏任务和材料单元清单。
+
+    单卷 <=50 页且 <=35,000 字生成 1 个整卷任务；超限按连续、无重叠的
+    50 页窗口切分。``units[]`` 尽量从卷内目录生成，目录缺失时以整卷为
+    一个材料单元。该函数只做规划，不读取模型、不调用网络。
+    """
+    volumes = _volume_items(volume_map)
+    page_rows = [dict(item) for item in pages or [] if isinstance(item, dict)]
+    by_volume: Dict[str, List[Dict[str, Any]]] = {}
+    for page in page_rows:
+        volume = str(page.get("logical_vol") or page.get("volume") or "卷1")
+        by_volume.setdefault(volume, []).append(page)
+    for volume in volumes:
+        name = str(volume.get("logical_vol") or "")
+        if name:
+            by_volume.setdefault(name, [])
+    units = _toc_units(toc_baseline, volumes)
+    units_by_volume: Dict[str, List[Dict[str, Any]]] = {}
+    for unit in units:
+        units_by_volume.setdefault(unit["logical_vol"], []).append(unit)
+    tasks: List[Dict[str, Any]] = []
+    volume_payloads: List[Dict[str, Any]] = []
+    for volume in sorted(by_volume, key=_vol_sort_key):
+        rows = sorted(by_volume[volume], key=lambda item: _page_number(item))
+        chars = sum(_page_chars(item) for item in rows)
+        declared_pages = next(
+            (item.get("pdf_pages") for item in volumes if str(item.get("logical_vol") or "") == volume),
+            None,
+        )
+        try:
+            total_pages = max(len(rows), int(declared_pages or 0))
+        except (TypeError, ValueError):
+            total_pages = len(rows)
+        # 没有逐页记录时仍可按卷页数生成一个空任务，供真实材料后续读取。
+        if not rows:
+            rows = [{"pdf_page": 1, "inner_page": 1, "text": "", "char_count": 0}]
+        volume_units = units_by_volume.setdefault(volume, [])
+        if not volume_units:
+            fallback_unit = {
+                "name": volume,
+                "evidence_type": "其他",
+                "logical_vol": volume,
+                "pdf_page_start": _page_number(rows[0]),
+                "pdf_page_end": max(_page_number(rows[-1]), total_pages),
+                "inner_page_start": _page_inner_number(rows[0]),
+                "inner_page_end": _page_inner_number(rows[-1]),
+                "char_count": chars,
+                "chunk_ids": [],
+                "status": "pending",
+            }
+            volume_units.append(fallback_unit)
+            units.append(fallback_unit)
+        # 把字符数分配到目录单元；落在单元内的页字符数累加。
+        for unit in volume_units:
+            start, end = int(unit.get("pdf_page_start") or 0), int(unit.get("pdf_page_end") or 0)
+            unit["char_count"] = sum(
+                _page_chars(page) for page in by_volume[volume]
+                if start <= _page_number(page) <= end
+            ) if end >= start else int(unit.get("char_count") or 0)
+        groups: List[List[Dict[str, Any]]] = []
+        current: List[Dict[str, Any]] = []
+        current_chars = 0
+        for page in rows:
+            size = _page_chars(page)
+            if current and (
+                len(current) >= VOLUME_SINGLE_TASK_MAX_PAGES
+                or current_chars + size > VOLUME_SINGLE_TASK_MAX_CHARS
+            ):
+                groups.append(current)
+                current, current_chars = [], 0
+            current.append(page)
+            current_chars += size
+        if current:
+            groups.append(current)
+        if not groups:
+            groups = [rows]
+        for index, group in enumerate(groups, start=1):
+            page_start = _page_number(group[0])
+            page_end = _page_number(group[-1])
+            if len(groups) == 1:
+                task_id = "DISTILL-{}".format(volume)
+            else:
+                task_id = "DISTILL-{}-{} [P{}-{}]".format(volume, index, page_start, page_end)
+            unit_ids = [
+                unit["unit_id"] for unit in volume_units
+                if int(unit.get("pdf_page_end") or 0) >= page_start
+                and int(unit.get("pdf_page_start") or 0) <= page_end
+            ] if any(unit.get("unit_id") for unit in volume_units) else []
+            tasks.append({
+                "task_id": task_id,
+                "logical_vol": volume,
+                "pdf_page_start": page_start,
+                "pdf_page_end": page_end,
+                "inner_page_start": _page_inner_number(group[0]),
+                "inner_page_end": _page_inner_number(group[-1]),
+                "char_count": sum(_page_chars(item) for item in group),
+                "page_count": len(group),
+                "unit_ids": unit_ids,
+                "status": "pending",
+            })
+        volume_payloads.append({
+            "logical_vol": volume,
+            "pdf_pages": total_pages,
+            "char_count": chars,
+            "task_count": len([item for item in tasks if item["logical_vol"] == volume]),
+        })
+    # 统一编号 U001...；保留目录顺序（卷内顺序）。
+    for index, unit in enumerate(units, start=1):
+        unit.setdefault("unit_id", "U{:03d}".format(index))
+        unit["status"] = unit.get("status") or "pending"
+    # 给任务补 unit_ids（目录单元已编号之后）。
+    for task in tasks:
+        task["unit_ids"] = [
+            unit["unit_id"] for unit in units
+            if unit["logical_vol"] == task["logical_vol"]
+            and int(unit.get("pdf_page_end") or 0) >= int(task["pdf_page_start"])
+            and int(unit.get("pdf_page_start") or 0) <= int(task["pdf_page_end"])
+        ]
+    # 若调用方已有 L2 chunks，按卷页范围把 chunk_id 挂到材料单元。
+    if chunks:
+        for unit in units:
+            unit["chunk_ids"] = [
+                str(chunk.get("chunk_id")) for chunk in chunks
+                if str(chunk.get("logical_vol") or "") == unit["logical_vol"]
+                and int(str(chunk.get("pdf_page_range") or "0").split("-", 1)[0] or 0) <= int(unit.get("pdf_page_end") or 0)
+                and int(str(chunk.get("pdf_page_range") or "0").split("-", 1)[-1] or 0) >= int(unit.get("pdf_page_start") or 0)
+            ]
+    return {
+        "schema": "openlawyer.distillation_plan.v1",
+        "generated_at": _now_iso(),
+        "limits": {
+            "single_task_max_pages": VOLUME_SINGLE_TASK_MAX_PAGES,
+            "single_task_max_chars": VOLUME_SINGLE_TASK_MAX_CHARS,
+        },
+        "volumes": volume_payloads,
+        "tasks": tasks,
+        "task_count": len(tasks),
+        "units": units,
+        "unit_count": len(units),
+        "note": "按卷页/字符连续切分；unit 为材料单元，L2 蒸馏完成后须 100% 覆盖。",
+    }
+
+
+def _read_plan(path: Path) -> Dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def write_l2_distilled_md(
+    case_dir: Any,
+    task_id: str,
+    logical_vol: str,
+    page_start: int,
+    page_end: int,
+    markdown_content: str,
+    *,
+    unit_ids: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """把单卷/子任务的中性 L2 蒸馏 md 落盘，并更新计划与 manifest。"""
+    case = Path(case_dir).expanduser().resolve()
+    target_dir = case / "01_ledger_db" / "l2_distilled"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    content = str(markdown_content or "")
+    if not content.strip():
+        raise LedgerError("L2 蒸馏内容为空")
+    filename = "L2_{}_P{}-{}.md".format(_safe_slug(logical_vol), int(page_start), int(page_end))
+    path = target_dir / filename
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(content, encoding="utf-8")
+    temp.replace(path)
+    header_cards = re.findall(r"\[UNIT:(U\d{3})", content)
+    plan_path = case / "01_ledger_db" / "distillation_plan.json"
+    plan = _read_plan(plan_path)
+    completed_units = list(unit_ids or [])
+    for task in plan.get("tasks") or []:
+        if str(task.get("task_id") or "") == str(task_id):
+            task["status"] = "completed"
+            task["path"] = str(path)
+            task["header_card_count"] = len(header_cards)
+            if not completed_units:
+                completed_units = list(task.get("unit_ids") or [])
+            task["unit_ids"] = completed_units
+    for unit in plan.get("units") or []:
+        if str(unit.get("unit_id") or "") in set(completed_units):
+            unit["status"] = "distilled"
+    if plan:
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    manifest_path = case / "01_ledger_db" / "distillation_manifest.json"
+    manifest = _read_plan(manifest_path)
+    manifest.setdefault("schema", "openlawyer.distillation_manifest.v1")
+    manifest.setdefault("tasks", {})
+    manifest["updated_at"] = _now_iso()
+    manifest["tasks"][str(task_id)] = {
+        "task_id": str(task_id),
+        "logical_vol": str(logical_vol),
+        "pdf_page_start": int(page_start),
+        "pdf_page_end": int(page_end),
+        "path": str(path),
+        "chars": len(content),
+        "header_card_count": len(header_cards),
+        "unit_ids": completed_units,
+        "status": "completed",
+    }
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {
+        "ok": True,
+        "task_id": str(task_id),
+        "path": str(path),
+        "chars": len(content),
+        "header_card_count": len(header_cards),
+        "unit_ids": completed_units,
+        "header_card_ok": bool(header_cards) or not completed_units,
+    }
+
+
+def assert_l2_complete(case_dir: Any) -> Dict[str, Any]:
+    """L2 全量蒸馏硬门禁；无 distillation_plan.json 的历史用例自动放行。"""
+    case = Path(case_dir).expanduser().resolve()
+    plan = _read_plan(case / "01_ledger_db" / "distillation_plan.json")
+    if not plan:
+        return {"ok": True, "skipped": True, "reason": "NO_DISTILLATION_PLAN",
+                "pending_tasks": [], "pending_units": [], "coverage": {}}
+    tasks = [dict(item) for item in plan.get("tasks") or [] if isinstance(item, dict)]
+    units = [dict(item) for item in plan.get("units") or [] if isinstance(item, dict)]
+    manifest = _read_plan(case / "01_ledger_db" / "distillation_manifest.json")
+    completed_tasks = {str(key) for key, value in (manifest.get("tasks") or {}).items()
+                       if isinstance(value, dict) and value.get("status") == "completed"}
+    pending_tasks = [item.get("task_id") for item in tasks
+                     if item.get("status") != "completed" and str(item.get("task_id")) not in completed_tasks]
+    pending_units = [item.get("unit_id") for item in units if item.get("status") not in ("completed", "distilled")]
+    coverage: Dict[str, Any] = {}
+    errors: List[str] = []
+    for volume in plan.get("volumes") or []:
+        name = str(volume.get("logical_vol") or "")
+        expected = int(volume.get("pdf_pages") or 0)
+        covered: set = set()
+        for task in tasks:
+            if task.get("logical_vol") != name:
+                continue
+            if task.get("status") != "completed" and str(task.get("task_id")) not in completed_tasks:
+                continue
+            for page in range(int(task.get("pdf_page_start") or 0), int(task.get("pdf_page_end") or 0) + 1):
+                covered.add(page)
+        coverage[name] = {"expected_pages": expected, "covered_pages": len(covered),
+                           "pending_tasks": len([item for item in pending_tasks if str(item).startswith("DISTILL-{}".format(name))])}
+        if expected and len(covered) < expected:
+            errors.append("{} 页覆盖不足：{}/{}".format(name, len(covered), expected))
+    if pending_tasks:
+        errors.append("仍有未完成 L2 蒸馏任务：{}".format("、".join(str(item) for item in pending_tasks[:10])))
+    if pending_units:
+        errors.append("仍有未覆盖材料单元：{}".format("、".join(str(item) for item in pending_units[:10])))
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "pending_tasks": pending_tasks,
+        "pending_units": pending_units,
+        "completed_tasks": sorted(completed_tasks),
+        "coverage": coverage,
+        "task_count": len(tasks),
+        "unit_count": len(units),
+    }
+
+
+def plan_l1_dispute_mapreduce(
+    dispute_id: str,
+    dispute_name: str,
+    matched_l2_items: Sequence[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """按争点命中的 L2 正文预算生成 DIRECT / MAP_REDUCE 计划。"""
+    items = [dict(item) for item in matched_l2_items or [] if isinstance(item, dict)]
+    total = sum(len(str(item.get("text_masked") or item.get("text") or "")) for item in items)
+    base = {
+        "schema": "openlawyer.l1_dispute_mapreduce.v1",
+        "dispute_id": str(dispute_id),
+        "dispute_name": str(dispute_name),
+        "matched_count": len(items),
+        "total_chars": total,
+        "max_context_chars": L1_DISPUTE_CONTEXT_BUDGET,
+        "max_map_batch_chars": L1_MAP_BATCH_MAX_CHARS,
+        "max_map_summary_chars": L1_MAP_SUMMARY_MAX_CHARS,
+    }
+    if total <= L1_DISPUTE_CONTEXT_BUDGET:
+        base.update({"mode": "DIRECT", "map_batches": [], "reduce_step": None})
+        return base
+    expanded: List[Dict[str, Any]] = []
+    for item in items:
+        text = str(item.get("text_masked") or item.get("text") or "")
+        if len(text) <= L1_MAP_BATCH_MAX_CHARS:
+            expanded.append(item)
+            continue
+        # 单个超长证据也必须切片，保证 Map 每批 <=10,000 字。
+        for offset in range(0, len(text), L1_MAP_BATCH_MAX_CHARS):
+            segment = dict(item)
+            segment["text_masked"] = text[offset:offset + L1_MAP_BATCH_MAX_CHARS]
+            segment["segment_index"] = offset // L1_MAP_BATCH_MAX_CHARS + 1
+            expanded.append(segment)
+    batches: List[Dict[str, Any]] = []
+    current: List[Dict[str, Any]] = []
+    current_chars = 0
+    for item in expanded:
+        size = len(str(item.get("text_masked") or item.get("text") or ""))
+        if current and current_chars + size > L1_MAP_BATCH_MAX_CHARS:
+            batches.append({"items": current, "chars": current_chars})
+            current, current_chars = [], 0
+        current.append(item)
+        current_chars += size
+    if current:
+        batches.append({"items": current, "chars": current_chars})
+    map_batches = []
+    for index, batch in enumerate(batches, start=1):
+        first = batch["items"][0]
+        last = batch["items"][-1]
+        label = "P{}-P{}".format(first.get("pdf_page_range") or first.get("pdf_page") or "?",
+                                 last.get("pdf_page_range") or last.get("pdf_page") or "?")
+        map_batches.append({
+            "batch_id": "M{}".format(index),
+            "chars": batch["chars"],
+            "chunk_ids": [item.get("chunk_id") for item in batch["items"] if item.get("chunk_id")],
+            "output_hint": "L1_{}-{}_{}.md".format(_safe_slug(dispute_id), index, label),
+            "max_summary_chars": L1_MAP_SUMMARY_MAX_CHARS,
+        })
+    base.update({
+        "mode": "MAP_REDUCE",
+        "map_batches": map_batches,
+        "reduce_step": {
+            "output_hint": "L1_{}_reduce.md".format(_safe_slug(dispute_id)),
+            "max_summary_chars": L1_MAP_SUMMARY_MAX_CHARS,
+            "instruction": "对每个 map 中间结论去重、保留卷页坐标与冲突，再归并总览。",
+        },
+        "note": "输入超过 12,000 字；必须先 Map 分批归纳，禁止一次塞入上下文。",
+    })
+    return base
 
 
 def build_l2_chunks(

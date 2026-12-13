@@ -286,6 +286,9 @@ class TestMcpEndToEnd(unittest.TestCase):
                 }],
                 "l0_markdown": l0,
                 "excel_count": 1,
+                # 该端到端用例是 V0.6 纯 L2 切片直传模式；V0.7 全量蒸馏
+                # 用例在 test_v07_upgrade 中验证默认硬门禁。
+                "skip_l2_barrier": True,
             }
         )
         self.assertFalse(result_validate.get("isError"), result_validate)

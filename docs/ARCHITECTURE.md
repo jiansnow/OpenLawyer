@@ -1,4 +1,4 @@
-# OpenLawyer 核心技术协议规范（V0.3 层级顺直觉重构）
+# OpenLawyer 核心技术协议规范（V0.7 全量蒸馏与原位修补）
 
 本文档定义 OpenLawyer 覆盖**刑事、民商事、劳动人事、行政诉讼与非诉专项**的底层数据结构、案卷拆分归组、脱敏编码、L0/L1/L2 总分账与四级法源瀑布流协议。Excel 表头与文书固定框架详见配套规范 [`DOCUMENT_AND_EXCEL_SPEC.md`](./DOCUMENT_AND_EXCEL_SPEC.md)。
 
@@ -15,8 +15,14 @@
 ├── 01_ledger_db/
 │   ├── toc_baseline.json          # 从各卷《卷内文件目录》或文件清点提取的份数与全员花名册对账基准
 │   ├── l0_master_ledger.md        # 【L0 全局总账】角色对照表、事实/程序双时间线、正反证据及弱点、反向探针补遗
+│   ├── distillation_plan.json     # 按卷/材料单元的 L2 蒸馏任务与 units[] 清单
+│   ├── distillation_manifest.json # 已完成蒸馏任务、页码、unit_ids 与落盘路径
 │   ├── l1_evidence_ledgers/       # 【L1 分类分账索引】按案种证据形态分文件，严格保留原卷物理顺序
 │   ├── l2_chunks.jsonl            # 【L2 原文切片库】100% 脱敏原文按卷页物理顺序切片
+│   ├── l2_distilled/              # 【L2 全量蒸馏库】按卷/子任务落盘的中性事实底稿，带 [UNIT:U001] 头卡
+│   ├── page_profile.json          # 零 Token 页面结构探针概况（可选；不替代 OCR/视觉）
+│   ├── entity_graph.json          # 4 跳检索用脱敏实体图（零 Token 本地构图）
+│   ├── open_clues.json            # 未闭合问题池，补卷时自动撞回
 │   ├── verified_laws.json         # 【单案现行有效法源快照】记录法条全文、时效状态及 source_tier (T1~T4)
 │   ├── calc_sheet.json            # Python 算账与期限脚本输出的确定性计算结果
 │   └── toc_reconcile_report.json  # 卷内目录 1:1 三方防漏核对报告（份数差额、漏人名单、缺页断号）
@@ -68,6 +74,8 @@
 
 ## 4. L0 / L1 / L2 三层总分账与反向探针协议（`ledger_engine.py`）
 
+> **同源双投影**：`01_ledger_db/` 下的 `l2_distilled/*.md`、`l1_evidence_ledgers/L1_*.md`、`l0_master_ledger.md`、`l2_chunks.jsonl`、`electronic_records.sqlite` 是给 AI 读取的核心蒸馏库；`03_deliverables_restored/` 的 `.docx/.xlsx` 是同一事实的人类投影。前者保证零遗漏与低 Token 推理，后者允许律师手调与提交；`.md` 不得作为人类成品直接交付。
+
 1. **体量路由阈值**：总字符 `<= 15,000` 且总页数 `<= 20` 走单次直通（`DIRECT`）；否则强制走微批次蒸馏（`CHUNKED`，每批 `<= 8,000` 字符）。
 2. **L0 全局总账（`l0_master_ledger.md`）**：最顶层全局摘要与争点总纲，必须包含**两张完全独立的表格**——《案件事实时间线》与《诉讼/办案程序时间线》（严禁混排！），以及角色/代号对照、正反证据及弱点对撞；人类交付件为 `L0_全局总账.docx`。
 3. **L1 分类分账索引**：中间层分类目录与坐标索引，按证据类别分册，但**分册内部严格按 `source_seq`（在案卷中的物理顺序）升序排列**；直引原话必须置于 `「……」` 内并一字不差，概括内容必须前置 `【转述】`，并指向 L2 的精确坐标。
@@ -76,7 +84,33 @@
 
 ---
 
-## 4.1 V0.6 版本化交付与增量联动（`delivery_naming.py` / `delivery_matrix.py`）
+## 4.1 V0.7 按卷全量 L2 蒸馏与两阶段门禁（`ledger_engine.py`）
+
+1. **规划**：`plan_volume_distillation(volume_map, pages, toc_baseline)` 逐卷生成 `distillation_plan.json`。单卷 `pdf_pages <= 50` 且 `chars <= 35,000` 为一个整卷任务 `DISTILL-<卷册>`；超限按连续、无重叠的 50 页窗口拆成 `DISTILL-<卷册>-1 [P1-50]` 等子任务。`units[]` 从卷内目录生成（`U001...`，含 `name/evidence_type/logical_vol/pdf_page_start/end/inner_page_start/end/char_count/chunk_ids/status`）；目录缺失时以整卷为一个材料单元。
+2. **落盘**：`write_l2_distilled_md(case_dir, task_id, logical_vol, page_start, page_end, markdown_content, *, unit_ids=None)` 写入 `01_ledger_db/l2_distilled/L2_<卷册>_P<起>-<止>.md`。每份证据使用 80–120 字轻量头卡 `[UNIT:U001 | 卷页 | 类型 | 主体 | 时间 | 金额 | 一句话中性事实]`，后接详实原文蒸馏；`distillation_manifest.json` 记录任务、页码、unit_ids 和路径。
+3. **硬门禁**：`assert_l2_complete(case_dir)` 校验每卷 100% 页码与 100% 材料单元。`openlawyer_validate_and_reconcile_ledgers` 的默认 `stage="l1_l0"` 在进入 L1/L0 前强制检查；存在未完成任务时返回 `L2_DISTILLATION_INCOMPLETE`。`stage="l2_distill"` 仅用于保存单任务并更新覆盖率；历史纯 L2 切片直传模式可显式 `skip_l2_barrier=true`。没有 `distillation_plan.json` 的历史用例自动跳过门禁。
+4. **Map-Reduce**：`plan_l1_dispute_mapreduce(dispute_id, dispute_name, matched_l2_items)` 在命中正文 `<= 12,000` 字时返回 `DIRECT`；超过则切成每批 `<= 10,000` 字的 `map_batches`，中间结论限 `<= 4,000` 字，输出 `L1_<争点ID>-<序号>_<子范围>.md`，再由 `reduce_step` 归并。它只做输入侧分治，不改变 L1 的原卷物理顺序。
+
+## 4.2 页面探针与行级坐标（`page_probe.py` / `mcp_server._mask_page`）
+
+- `probe_page(profile...)` 输出 `page_profile`：`page_kind/route/chars/lines/avg_line_len/short_ratio/img_count/img_cov/red_pct/drawings/page_sha256/red_components`，按 `TEXT`、`TABLE_OR_FORM`、`TEXT_PLUS_OBJECTS`、`FULL_PAGE_IMAGE`、`VISUAL_DEFERRED` 分流；`pymupdf` 是可选依赖，缺失时返回 `available=false`，不崩溃。
+- 纯文字页即使正文提到“照片/印章/签名”也判 `TEXT`；整页无文字且图片覆盖 ≥80% 才判 `FULL_PAGE_IMAGE`，避免关键词误报。
+- 红色连通域只输出 `kind="red_mark_candidate"`、`verified_by=None` 及归一化 bbox/fill_ratio；不得写成“指纹”“伪造”或真伪结论。
+- `_mask_page()` 保留 `ocr_boxes`/`line_boxes`：每行有 `line_id`、`bbox`、`text_masked`、`confidence`；只脱敏显示文本，绝不改行框坐标，也不存字符偏移（避免脱敏替换长度漂移）。
+
+## 4.3 原位修补：OpenXML 局部修改（`patch_workbook` / `patch_docx`）
+
+- `patch_workbook(source_xlsx, patches, out_xlsx)` 与 `patch_docx(source_docx, patches, out_docx)` 都以源文件为基底、只改目标 XML 节点，源文件 SHA-256 不变。
+- Excel 支持 `set_cell`、`append_row`、`highlight_row/highlight_cell`、`delete_row`；保留 `styles.xml`、`<cols>` 列宽、批注、合并格、公式、自定义列与未触碰成员。
+- Word 支持 `replace_text`、`insert_after`、`set_table_cell`、`delete_paragraph`；Run 级替换继承首个 Run 的 `w:rPr`，支持全角标点与黄色高亮，保留页边距、页眉页脚、批注、图片和未改段落。
+- 输出只允许新版本 `YYYYMMDD 文书名_V(n+1).后缀`，由 `delivery_manifest.json` 登记；MCP `openlawyer_deliver_package(edit_mode="patch")` 只接受 `03_deliverables_restored/` 内源文件，CLI 为 `patch-excel` / `patch-docx`。
+
+## 4.4 中性抽取与 Checklist 覆盖率审计（`checklist_audit.py`）
+
+- 第一遍 L2 只做客观中性事实抽取：时间、人物、地点、行为、金额、扣押/鉴定、原话直引；不得提前写“有利/不利”“核心争点结论”或罪名定性。定性、争点对撞与矛盾标注全部后置到 L1/L0 与交付层。
+- `checklist_audit.py` 内置 8 套高频刑事罪名/民商事劳动行政案由要件清单，核账阶段按 L1 摘要计算 `coverage_rate` 与 `uncovered_elements`；只用于覆盖率审计，不驱动抽取、不修改原卷目录。未命中内置清单时优雅跳过。
+
+## 4.5 V0.6 版本化交付与增量联动（`delivery_naming.py` / `delivery_matrix.py`）
 
 - 新交付件只允许 `YYYYMMDD 文书名_Vn.docx/.xlsx`；`DeliveryManifest` 记录版本、路径与 SHA-256，旧版与律师手改稿永不覆盖。
 - 《案件提纲》每次入库必出；V2+ 第一节固定 `一、本次更新与前版提纲差异说明`，含新增材料/L1 变化、已解悬念、`【前版记载】→【新版更正】`、策略调整、既有诉讼文书联动提示。

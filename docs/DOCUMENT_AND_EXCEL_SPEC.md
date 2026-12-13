@@ -122,4 +122,20 @@
    - **《`YYYYMMDD 本地人工肉眼核图卡片_Vn.docx`》**：模式 A 下补材料若检出新红灯页，自动生成新版，仅列“本次新增待核页 + 前版未核完页”。
    - **当事人辅助两件套**：勾选时每次补材料**自动同步更新生成新版 `_Vn.docx`**（已补材料自动销项标为“已补齐”，刷新最新金额与应对问答）。
    - **正式诉讼文书与《提交法院证据目录》**：补材料时**默认不自动重写覆盖**，在《案件提纲_Vn.docx》置顶差异节提示修改点并询问用户确认后，方生成新版 `_Vn.docx`。
-3. **代码落点**：统一命名器在 `docx_builder.format_deliverable_filename()`（`delivery_naming.py` 提供 manifest 与 SHA-256）；五类联动在 `delivery_matrix.py`；MCP 交付工具只允许 10 个，版本清单固定写入 `01_ledger_db/delivery_manifest.json`。
+3. **代码落点**：统一命名器在 `delivery_naming.format_deliverable_filename()`（`DeliveryManifest` 负责版本、路径与 SHA-256）；五类联动在 `delivery_matrix.py`；MCP 交付工具只允许 10 个，版本清单固定写入 `01_ledger_db/delivery_manifest.json`。
+
+### 5.4 V0.7 原位修补与版本链
+
+1. **只改目标节点**：`excel_exporter.patch_workbook(source_xlsx, patches, out_xlsx)` 与 `docx_builder.patch_docx(source_docx, patches, out_docx)` 解压原 OpenXML，只修改目标 `sheetN.xml` 的单元格/行或 `document.xml` 的段落/表格单元格；保留原 `styles.xml`、列宽、行高、合并格、批注、公式、用户自定义列、页眉页脚、图片和未修改段落。
+2. **Excel 原子操作**：`set_cell`（保留原 `<c s="...">` 样式）、`append_row`（按第 3 行表头对齐并继承上一数据行样式/行高）、`highlight_row`/`highlight_cell`（只追加最小 fill/xf，不移动旧样式索引）、`delete_row`（禁止删前 3 行，重排后续行号与坐标）。
+3. **Word 原子操作**：`replace_text`（Run 级替换，可 `highlight="yellow"`）、`insert_after`（继承正文样式，支持 `==黄色高亮==`/`【冲突：……】`）、`set_table_cell`（保留单元格宽度、边框、底纹）、`delete_paragraph`（按索引或精确文本）。
+4. **硬规则**：`source` 与 `out` 必须不同，源文件 SHA-256 不变；只输出 `YYYYMMDD 文书名_V(n+1).后缀` 并登记 `delivery_manifest.json`；MCP `openlawyer_deliver_package(edit_mode="patch", source_file=..., patches=...)` 仅允许 `03_deliverables_restored/` 内源文件，CLI 对应 `patch-excel`/`patch-docx`。
+
+### 5.5 V0.7 全量 L2 蒸馏库与人类成品的双投影
+
+- `01_ledger_db/` 下的 `.md`/`.jsonl`/`.sqlite` 是引擎资产：`l2_distilled/L2_<卷册>_P<起>-<止>.md`（中性事实底稿，80–120 字 `[UNIT:U001 | ...]` 头卡）、`l1_evidence_ledgers/L1_*.md`（分类分账，单片 ≤8,000 字）、`l0_master_ledger.md`（≤6,000 字，双时间线独立）、`l2_chunks.jsonl`（脱敏原文切片）、`electronic_records.sqlite`（电子数据筛库底表）。
+- `03_deliverables_restored/` 下的 `.docx/.xlsx` 是同一事实的人类投影，允许律师手调；不得把 `.md` 当人类成品交付。所有人类成品只增不覆盖，旧版和手改稿永久保留。
+- `distillation_plan.json` 记录按卷/材料单元的 `units[]`；`openlawyer_ingest_volumes` 生成计划，`openlawyer_validate_and_reconcile_ledgers(stage="l2_distill")` 落盘单任务，`assert_l2_complete()` 通过后才允许默认 `stage="l1_l0"`。历史纯 L2 直传用例显式 `skip_l2_barrier=true`。
+- 单争点命中 L2 >12,000 字时，`plan_l1_dispute_mapreduce()` 返回 `MAP_REDUCE`（每批 ≤10,000 字、中间结论 ≤4,000 字，`L1_<争点ID>-<序号>_<子范围>.md`）；≤12,000 字为 `DIRECT`。
+- `page_probe.py` 只做零 Token 页面结构分流；`_mask_page()` 保留 `line_id + bbox` 行框，不存字符偏移；红色印记只写 `red_mark_candidate`、`verified_by=None`，禁止下真伪结论。
+- `checklist_audit.py` 仅用于核账阶段 8 套高频案由的覆盖率审计，未命中时优雅跳过，不反向驱动 L2 抽取、不改原卷目录。

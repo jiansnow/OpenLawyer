@@ -23,7 +23,7 @@ from typing import Any, Dict, Tuple
 
 __title__ = "openlawyer"
 __description__ = "全案种本地脱敏与总分账防迷失法律办案引擎"
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __license__ = "Apache-2.0"
 __author__ = "OpenLawyer Contributors"
 
@@ -66,6 +66,10 @@ _LAZY_EXPORTS: Dict[str, Tuple[str, str]] = {
     "surgical_fetch": ("ledger_engine", "surgical_fetch"),
     "validate_l1": ("ledger_engine", "validate_l1"),
     "validate_l0": ("ledger_engine", "validate_l0"),
+    "plan_volume_distillation": ("ledger_engine", "plan_volume_distillation"),
+    "write_l2_distilled_md": ("ledger_engine", "write_l2_distilled_md"),
+    "assert_l2_complete": ("ledger_engine", "assert_l2_complete"),
+    "plan_l1_dispute_mapreduce": ("ledger_engine", "plan_l1_dispute_mapreduce"),
     "vol_sort_key": ("ledger_engine", "vol_sort_key"),
     "LedgerError": ("ledger_engine", "LedgerError"),
     "DeliveryManifest": ("delivery_naming", "DeliveryManifest"),
@@ -74,11 +78,16 @@ _LAZY_EXPORTS: Dict[str, Tuple[str, str]] = {
     "AdaptiveGuidanceController": ("guidance", "AdaptiveGuidanceController"),
     "detect_ocr_chaos": ("ocr_engine", "detect_ocr_chaos"),
     "detect_prior_visual": ("ocr_engine", "detect_prior_visual"),
+    "probe_page": ("page_probe", "probe_page"),
+    "probe_pdf": ("page_probe", "probe_pdf"),
     "ingest_electronic_file": ("electronic_records", "ingest_electronic_file"),
     "records_to_pages": ("electronic_records", "records_to_pages"),
     "build_entity_graph": ("evidence_search", "build_entity_graph"),
     "multi_hop_trace": ("evidence_search", "multi_hop_trace"),
     "search_evidence": ("evidence_search", "search_evidence"),
+    "audit_checklist": ("checklist_audit", "audit_checklist"),
+    "list_checklists": ("checklist_audit", "list_checklists"),
+    "CHECKLISTS": ("checklist_audit", "CHECKLISTS"),
     # 模块 4：法源
     "LawWaterfall": ("law_validator", "LawWaterfall"),
     "LawRefBookClient": ("law_validator", "LawRefBookClient"),
@@ -100,6 +109,7 @@ _LAZY_EXPORTS: Dict[str, Tuple[str, str]] = {
     "ExcelExportError": ("excel_exporter", "ExcelExportError"),
     "export_workbook": ("excel_exporter", "export_workbook"),
     "export_blank_workbook": ("excel_exporter", "export_blank_workbook"),
+    "patch_workbook": ("excel_exporter", "patch_workbook"),
     "validate_xlsx": ("excel_exporter", "validate_xlsx"),
     "STYLE_A_SHEETS": ("excel_exporter", "STYLE_A_SHEETS"),
     "STYLE_B_SHEETS": ("excel_exporter", "STYLE_B_SHEETS"),
@@ -110,6 +120,7 @@ _LAZY_EXPORTS: Dict[str, Tuple[str, str]] = {
     "build_pleading": ("docx_builder", "build_pleading"),
     "build_evidence_catalog": ("docx_builder", "build_evidence_catalog"),
     "fill_docx_template": ("docx_builder", "fill_docx_template"),
+    "patch_docx": ("docx_builder", "patch_docx"),
     "validate_docx": ("docx_builder", "validate_docx"),
     "to_fullwidth_punctuation": ("docx_builder", "to_fullwidth_punctuation"),
     # 模块 8：缺口与大白话
