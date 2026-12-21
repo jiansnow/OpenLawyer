@@ -2,6 +2,8 @@
 
 简体中文 | [English](./README.en.md)
 
+**v0.7.1 更新**｜L2 按实际头卡、卷页及正文核对。评测 P16 识别章面与合同日期互换。[查看提交格式、兼容范围和更新说明](./RELEASE-v0.7.1.md)
+
 [![CI](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml/badge.svg)](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](./pyproject.toml)
@@ -86,7 +88,7 @@ flowchart TD
 V0.7 在 V0.6 的 L0–L2 总分账、双样式 Excel 与版本化交付之上，补齐“读得全、改得准、检索得回、门禁得住”的六项内核：
 
 1. **原位修补，不重造整表**：`excel_exporter.patch_workbook()` 与 `docx_builder.patch_docx()` 直接解压原 OpenXML，只改目标单元格/段落；保留律师手调列宽、批注、自定义列、页眉页脚、图片和未改段落，源文件 SHA-256 不变，只输出 `_V(n+1)`。MCP 通过 `openlawyer_deliver_package(edit_mode="patch")`、CLI 通过 `patch-excel` / `patch-docx` 接入。
-2. **按卷全量 L2 蒸馏 + 两阶段硬门禁**：`openlawyer_ingest_volumes` 生成 `distillation_plan.json` 与 `units[]`；单卷 ≤50 页且 ≤35,000 字为整卷任务，超限连续无重叠拆子任务。`stage="l2_distill"` 先落 `l2_distilled/L2_<卷册>_P<起>-<止>.md`；`assert_l2_complete()` 校验每卷 100% 页码与 100% 材料单元后，才允许进入 L1/L0，未完成时返回 `L2_DISTILLATION_INCOMPLETE`（历史纯 L2 用例可显式 `skip_l2_barrier=true`）。
+2. **按卷全量 L2 蒸馏 + 两阶段硬门禁**：`openlawyer_ingest_volumes` 生成 `distillation_plan.json` 与 `units[]`；单卷 ≤50 页且 ≤35,000 字为整卷任务，超限连续无重叠拆子任务。`stage="l2_distill"` 先核实各项编号、卷页和正文再写入 `l2_distilled`；`assert_l2_complete()` 校验每卷 100% 页码与 100% 材料单元后，才允许进入 L1/L0，未完成时返回 `L2_DISTILLATION_INCOMPLETE`（历史纯 L2 用例可显式 `skip_l2_barrier=true`）。
 3. **L1 争点 Map-Reduce**：单争点命中 L2 正文 >12,000 字时，`plan_l1_dispute_mapreduce()` 自动切成每批 ≤10,000 字的 Map 子包（中间结论 ≤4,000 字），再按 `reduce_step` 归并；≤12,000 字走 `DIRECT`，避免把整库塞进上下文。
 4. **四路融合多跳检索**：查询先经 `mask_query` 做真名/别名归一化与脱敏；`_tokenize` 使用法律词表 + 金额/代号 + 2/3-gram；`search_evidence` 始终融合 BM25、反向探针、实体图 2–4 跳路径与 SQLite 电子数据，按 chunk_id 去重。统一 `entity_graph.json`、`open_clues.json`，单次返回 ≤3,000 字。
 5. **页面探针与行级坐标**：`page_probe.py` 零 Token 分流 `TEXT` / `TABLE_OR_FORM` / `TEXT_PLUS_OBJECTS` / `FULL_PAGE_IMAGE` / `VISUAL_DEFERRED`；`_mask_page()` 保留 `ocr_boxes` 的 `line_id + bbox`（不存字符偏移）；红色连通域只输出 `red_mark_candidate`、`verified_by=None`，绝不下“指纹/伪造”结论。

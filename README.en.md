@@ -2,6 +2,8 @@
 
 [简体中文](./README.md) | English
 
+**v0.7.1** checks submitted L2 records, page references and nonempty bodies. Benchmark P16 now checks which date belongs to the stamp and which to the contract. [Release notes and examples (Chinese)](./RELEASE-v0.7.1.md)
+
 [![CI](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml/badge.svg)](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](./pyproject.toml)
@@ -87,7 +89,7 @@ flowchart TD
 Building on V0.6's L0–L2 ledgers, dual-style Excel and versioned delivery, V0.7 completes six cores: "read everything, patch precisely, retrieve back, hold the gates":
 
 1. **In-place patching, not rebuilding:** `excel_exporter.patch_workbook()` and `docx_builder.patch_docx()` unzip the original OpenXML and change only the target cells/paragraphs, preserving the lawyer's column widths, comments, custom columns, headers/footers, images and untouched paragraphs. The source file's SHA-256 stays unchanged; only `_V(n+1)` is output. Exposed through MCP `openlawyer_deliver_package(edit_mode="patch")` and CLI `patch-excel` / `patch-docx`.
-2. **Per-volume full L2 distillation with a two-stage hard gate:** `openlawyer_ingest_volumes` creates `distillation_plan.json` and `units[]`; a volume of ≤50 pages and ≤35,000 characters is one task, larger ones split into contiguous non-overlapping subtasks. `stage="l2_distill"` first writes `l2_distilled/L2_<volume>_P<start>-<end>.md`; `assert_l2_complete()` verifies 100% of page numbers and 100% of material units for each volume before L1/L0 is allowed. Otherwise it returns `L2_DISTILLATION_INCOMPLETE` (legacy pure-L2 cases may pass `skip_l2_barrier=true` explicitly).
+2. **Per-volume full L2 distillation with a two-stage hard gate:** `openlawyer_ingest_volumes` creates `distillation_plan.json` and `units[]`; a volume of ≤50 pages and ≤35,000 characters is one task, larger ones split into contiguous non-overlapping subtasks. `stage="l2_distill"` checks all required IDs, coordinates and bodies before writing to `l2_distilled`; `assert_l2_complete()` verifies 100% of page numbers and 100% of material units for each volume before L1/L0 is allowed. Otherwise it returns `L2_DISTILLATION_INCOMPLETE` (legacy pure-L2 cases may pass `skip_l2_barrier=true` explicitly).
 3. **L1 issue Map-Reduce:** when one issue's L2 text exceeds 12,000 characters, `plan_l1_dispute_mapreduce()` splits it into Map sub-packages of ≤10,000 characters each (intermediate conclusion ≤4,000 characters), then merges them by `reduce_step`; ≤12,000 characters goes `DIRECT`, so the whole database is never stuffed into context.
 4. **Four-way fused multi-hop retrieval:** queries first pass `mask_query` for real-name/alias normalisation and de-identification; `_tokenize` uses a legal vocabulary plus amounts/codes plus 2/3-grams; `search_evidence` always fuses BM25, reverse probes, entity-graph 2–4-hop paths and SQLite electronic data, deduplicated by chunk_id. Unified `entity_graph.json` and `open_clues.json`; a single return is ≤3,000 characters.
 5. **Page probe and line-level coordinates:** `page_probe.py` routes `TEXT` / `TABLE_OR_FORM` / `TEXT_PLUS_OBJECTS` / `FULL_PAGE_IMAGE` / `VISUAL_DEFERRED` at zero token cost; `_mask_page()` keeps `line_id + bbox` of `ocr_boxes` (no character offsets); red connected components only emit `red_mark_candidate`, `verified_by=None`, and never conclude "fingerprint/forgery".

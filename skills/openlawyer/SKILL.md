@@ -1,7 +1,7 @@
 ---
 name: openlawyer
 description: 全案种本地脱敏、证据总账、法源门禁与文书交付。
-version: 0.7.0
+version: 0.7.1
 author: Hermes Agent
 license: Apache-2.0
 platforms: [linux, macos, windows]
@@ -160,6 +160,7 @@ V0.6/V0.7 新增硬约束：
 - **同源双投影**：`01_ledger_db/` 下的 `l2_distilled/L2_<卷册>_P<起>-<止>.md`、`l1_evidence_ledgers/L1_*.md`、`l0_master_ledger.md`、`l2_chunks.jsonl`、`electronic_records.sqlite` 是 AI 读取的核心蒸馏库；`03_deliverables_restored/` 的 `.docx/.xlsx` 是同一事实的人类投影。`.md` 不当人类成品，`.docx/.xlsx` 只增不覆盖。
 - **原位修补**：`excel_exporter.patch_workbook()` / `docx_builder.patch_docx()` 只改目标 OpenXML 节点，保留列宽、批注、自定义列、页眉页脚、图片与未改段落；源文件 SHA-256 不变，输出 `_V(n+1)`。MCP 用 `openlawyer_deliver_package(edit_mode="patch")`，CLI 用 `patch-excel`/`patch-docx`。
 - **按卷全量 L2 蒸馏**：`openlawyer_ingest_volumes` 生成 `distillation_plan.json` 与 `units[]`；单卷 ≤50 页且 ≤35,000 字为 `DISTILL-<卷册>`，超限连续无重叠拆 `DISTILL-<卷册>-1 [P1-50]` 等。`stage="l2_distill"` 落 `l2_distilled/*.md`（80–120 字 `[UNIT:U001 | ...]` 头卡）并更新 `distillation_manifest.json`；默认 `stage="l1_l0"` 必须先过 `assert_l2_complete()`，未完成报 `L2_DISTILLATION_INCOMPLETE`。历史纯 L2 用例显式 `skip_l2_barrier=true`。
+- **v0.7.1 逐项核对**：按同一任务完整提交。每个编号独占一行头卡，如 `[UNIT:U001 | 卷1 P1-2 | 合同]`，下一行开始写正文。跨批用该材料与当前任务的交集页码。逐一处理未编目页。提交后先查顶层 `ok`，拒收时按 `result.errors`、`missing_units`、`missing_pages` 补全整批再交，旧版已保存的覆盖率不代表本次提交成功。历史模式 `l2_audit.skipped=true` 必须标为未核验。重新入卷生成新计划时需按新计划重新提交。结构核验通过后仍需复核内容和证据关系。
 - **L1 争点 Map-Reduce**：命中 L2 正文 >12,000 字时 `plan_l1_dispute_mapreduce()` 返回 `MAP_REDUCE`，每批 ≤10,000 字、中间结论 ≤4,000 字、分片 `L1_<争点ID>-<序号>_<子范围>.md`；≤12,000 字为 `DIRECT`。
 - **四路融合检索**：`openlawyer_search_evidence` 查询先过 `mask_query`（真名/别名归一化），BM25（法律词表＋2/3-gram）＋反向探针＋实体图 2–4 跳＋SQLite 电子数据始终合并；单次 ≤3,000 字。
 - **页面探针**：`page_probe.py` 零 Token 分流 `TEXT`/`TABLE_OR_FORM`/`TEXT_PLUS_OBJECTS`/`FULL_PAGE_IMAGE`/`VISUAL_DEFERRED`；`_mask_page()` 保留 `ocr_boxes` 的 `line_id + bbox`，不存字符偏移；红色印记只输出 `red_mark_candidate`、`verified_by=None`。

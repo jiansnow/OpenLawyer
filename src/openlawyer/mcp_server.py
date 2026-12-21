@@ -43,7 +43,7 @@ from .masker import (
 )
 
 SERVER_NAME = "openlawyer-mcp"
-SERVER_VERSION = "0.7.0"
+SERVER_VERSION = "0.7.1"
 PROTOCOL_FALLBACK = "2025-03-26"
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -1503,7 +1503,7 @@ def _existing_l1(case_dir: Path) -> List[Dict[str, Any]]:
 def tool_validate_and_reconcile_ledgers(arguments: Dict[str, Any]) -> Dict[str, Any]:
     from .checklist_audit import audit_checklist
     from .guidance import AdaptiveGuidanceController
-    from .ledger_engine import assert_l2_complete, validate_l1, validate_l0, write_l1_ledgers, write_l2_distilled_md
+    from .ledger_engine import LedgerError, assert_l2_complete, validate_l1, validate_l0, write_l1_ledgers, write_l2_distilled_md
     from .volume_scanner import reconcile_with_toc
 
     case_dir = _case_dir(arguments.get("case_dir"))
@@ -1520,15 +1520,24 @@ def tool_validate_and_reconcile_ledgers(arguments: Dict[str, Any]) -> Dict[str, 
             page_end = int(arguments.get("page_end") or page_start)
         except (TypeError, ValueError) as exc:
             raise ToolError("page_start/page_end 必须是整数", code="L2_DISTILL_PAGES") from exc
-        result = write_l2_distilled_md(
-            case_dir, task_id, logical_vol, page_start, page_end, markdown,
-            unit_ids=arguments.get("unit_ids") if isinstance(arguments.get("unit_ids"), list) else None,
-        )
-        return {"ok": True, "stage": "l2_distill", "result": _mask_obj(_make_masker(case_dir), result),
-                "coverage": _mask_obj(_make_masker(case_dir), assert_l2_complete(case_dir))}
+        try:
+            result = write_l2_distilled_md(
+                case_dir, task_id, logical_vol, page_start, page_end, markdown,
+                unit_ids=arguments.get("unit_ids") if isinstance(arguments.get("unit_ids"), list) else None,
+            )
+        except LedgerError as exc:
+            raise ToolError(str(exc), code="L2_DISTILL_INPUT") from exc
+        masker = _make_masker(case_dir)
+        response = {"ok": result["ok"], "stage": "l2_distill", "result": _mask_obj(masker, result),
+                    "coverage": _mask_obj(masker, assert_l2_complete(case_dir))}
+        if not result["ok"]:
+            response["code"] = "L2_DISTILLATION_INCOMPLETE"
+        return response
     if stage != "l1_l0":
         raise ToolError("stage 只能是 l2_distill 或 l1_l0", code="STAGE_INVALID")
-    if not bool(arguments.get("skip_l2_barrier")):
+    if arguments.get("skip_l2_barrier") is True:
+        barrier = {"skipped": True, "reason": "LEGACY_EXPLICIT_SKIP"}
+    else:
         barrier = assert_l2_complete(case_dir)
         if not barrier.get("ok"):
             raise ToolError(
@@ -1644,6 +1653,8 @@ def tool_validate_and_reconcile_ledgers(arguments: Dict[str, Any]) -> Dict[str, 
     })
     result = {
         "ok": bool(l1_result.get("ok") and l0_result.get("ok") and reconcile.get("ok")),
+        "l2_audit": {"skipped": bool(barrier.get("skipped")), "reason": barrier.get("reason"),
+                     "verified": bool(barrier.get("ok") and not barrier.get("skipped"))},
         "l1": l1_result,
         "l0": l0_result,
         "reconcile": reconcile,
@@ -2133,7 +2144,7 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                 "logical_vol": {"type": "string", "description": "l2_distill 的卷册"},
                 "page_start": {"type": "integer", "description": "l2_distill 起始 PDF 页"},
                 "page_end": {"type": "integer", "description": "l2_distill 结束 PDF 页"},
-                "markdown_content": {"type": "string", "description": "l2_distill 的中性事实蒸馏 Markdown，含 [UNIT:Uxxx] 头卡"},
+                "markdown_content": {"type": "string", "description": "l2_distill 的中性事实蒸馏 Markdown，每项独立起行 [UNIT:U001 | 卷1 P1-2 | 类型] 后接非空正文，跨批写本批交集页，整批提交"},
                 "unit_ids": {"type": "array", "items": {"type": "string"}, "description": "l2_distill 覆盖的材料单元 ID"},
                 "skip_l2_barrier": {"type": "boolean", "default": False, "description": "仅历史兼容/测试；默认 L2 未完成时硬拦截"},
                 "cause_of_action": {"type": "string", "description": "可选：案由/罪名，用于核账阶段 Checklist 覆盖率审计"},

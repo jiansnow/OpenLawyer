@@ -89,6 +89,8 @@
 1. **规划**：`plan_volume_distillation(volume_map, pages, toc_baseline)` 逐卷生成 `distillation_plan.json`。单卷 `pdf_pages <= 50` 且 `chars <= 35,000` 为一个整卷任务 `DISTILL-<卷册>`；超限按连续、无重叠的 50 页窗口拆成 `DISTILL-<卷册>-1 [P1-50]` 等子任务。`units[]` 从卷内目录生成（`U001...`，含 `name/evidence_type/logical_vol/pdf_page_start/end/inner_page_start/end/char_count/chunk_ids/status`）；目录缺失时以整卷为一个材料单元。
 2. **落盘**：`write_l2_distilled_md(case_dir, task_id, logical_vol, page_start, page_end, markdown_content, *, unit_ids=None)` 写入 `01_ledger_db/l2_distilled/L2_<卷册>_P<起>-<止>.md`。每份证据使用 80–120 字轻量头卡 `[UNIT:U001 | 卷页 | 类型 | 主体 | 时间 | 金额 | 一句话中性事实]`，后接详实原文蒸馏；`distillation_manifest.json` 记录任务、页码、unit_ids 和路径。
 3. **硬门禁**：`assert_l2_complete(case_dir)` 校验每卷 100% 页码与 100% 材料单元。`openlawyer_validate_and_reconcile_ledgers` 的默认 `stage="l1_l0"` 在进入 L1/L0 前强制检查；存在未完成任务时返回 `L2_DISTILLATION_INCOMPLETE`。`stage="l2_distill"` 仅用于保存单任务并更新覆盖率；历史纯 L2 切片直传模式可显式 `skip_l2_barrier=true`。没有 `distillation_plan.json` 的历史用例自动跳过门禁。
+   - v0.7.1 以计划材料区间和本批页码的交集为基准。逐张解析独立起行的 `[UNIT:U001 | 卷1 P1-2 | 合同]` 及其正文。跨批同号按片段核对，未编目页单列，编号不能重复或用参数代替。整批拒收保留上一版，`result` 描述本次尝试，`coverage` 描述已落盘的批次。报告核对的是页码范围和头卡结构，正文含义及视觉信息须另行复核。
+   - 校验重新读取落盘文件。新计划带 `plan_id`，新清单带内容 SHA-256。旧版无这些字段时仍核对实际头卡与正文。已有计划损坏或清单与底稿不符时不放行。历史兼容跳过标明 `l2_audit.skipped`，不应宣称已核验。
 4. **Map-Reduce**：`plan_l1_dispute_mapreduce(dispute_id, dispute_name, matched_l2_items)` 在命中正文 `<= 12,000` 字时返回 `DIRECT`；超过则切成每批 `<= 10,000` 字的 `map_batches`，中间结论限 `<= 4,000` 字，输出 `L1_<争点ID>-<序号>_<子范围>.md`，再由 `reduce_step` 归并。它只做输入侧分治，不改变 L1 的原卷物理顺序。
 
 ## 4.2 页面探针与行级坐标（`page_probe.py` / `mcp_server._mask_page`）
