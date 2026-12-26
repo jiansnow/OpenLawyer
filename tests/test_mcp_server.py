@@ -266,6 +266,19 @@ class TestMcpEndToEnd(unittest.TestCase):
         self.assertGreaterEqual(len(entries), 1)
         summary = entries[0]["name"]
 
+        # Complete the registered task over the same public MCP connection.
+        plan = ingest_payload["distillation_plan"]
+        task = plan["tasks"][0]
+        _, accepted, saved = self.client.call_tool("openlawyer_validate_and_reconcile_ledgers", {
+            "case_dir": str(self.case), "stage": "l2_distill", "plan_id": plan["plan_id"],
+            "task_id": task["task_id"], "logical_vol": task["logical_vol"],
+            "page_start": 1, "page_end": 1,
+            "markdown_content": "[UNIT:U001 | 卷1 P1 | 诉状]\n" + chunk["text_masked"],
+        })
+        self.assertFalse(accepted.get("isError"), saved)
+        self._assert_no_true_data(saved)
+        self.assertTrue(json.loads(saved)["coverage"]["ok"], saved)
+
         # 4) 写 L0 全局总账与 L1 分类分账，建立可交付的对账报告。
         l0 = (
             "# L0 全局总账\n\n"
@@ -286,9 +299,6 @@ class TestMcpEndToEnd(unittest.TestCase):
                 }],
                 "l0_markdown": l0,
                 "excel_count": 1,
-                # 该端到端用例是 V0.6 纯 L2 切片直传模式；V0.7 全量蒸馏
-                # 用例在 test_v07_upgrade 中验证默认硬门禁。
-                "skip_l2_barrier": True,
             }
         )
         self.assertFalse(result_validate.get("isError"), result_validate)

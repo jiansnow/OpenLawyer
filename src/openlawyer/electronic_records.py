@@ -244,9 +244,10 @@ def ingest_electronic_file(
     target = Path(path)
     rows = _rows_for(target)
     volume = logical_vol or electronic_logical_volume(target.name)
+    from .privacy import protect_cells
     masked_source = masker.mask_text(target.name)
     masked_volume = masker.mask_text(volume)
-    words = [str(item) for item in (keywords or []) if str(item).strip()]
+    words = [masker.mask_text(str(item)) for item in (keywords or []) if str(item).strip()]
     conn = _connect(case_dir)
     inserted = 0
     hits: List[Dict[str, Any]] = []
@@ -257,9 +258,8 @@ def ingest_electronic_file(
         data_rows = rows[1:]
     try:
         for row_no, row in enumerate(data_rows, start=1):
-            masked_values = [masker.mask_text(str(item)) for item in row]
+            masked_values, masked_text = protect_cells(masker, row, headers)
             masked_json = json.dumps(masked_values, ensure_ascii=False)
-            masked_text = masker.mask_text(_row_text(masked_values, headers if headers else None))
             matched = _match_keywords(masked_text, words)
             # 评测/取证导出常带“是否关键”列；预标注关键行直接入命中池。
             prelabeled = False

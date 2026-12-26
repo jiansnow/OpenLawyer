@@ -20,12 +20,10 @@ from __future__ import annotations
 import contextlib
 import datetime as _dt
 import hashlib
-import hmac
 import io
 import json
 import os
 import re
-import secrets
 import sys
 import traceback
 import zipfile
@@ -35,24 +33,23 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from .masker import (
     DISCLAIMER_TEXT,
     VISUAL_MODES,
-    MappingVault,
     Masker,
     PrivacyGateError,
     assert_privacy_gate,
     find_codes,
 )
 
+from .privacy import (
+    LOCAL_ENTITIES_FILE, LOCAL_NAMES_FILE, ToolError, _ensure_private_dir, _ensure_case,
+    _ensure_master_key, _open_vault, _load_local_names, _make_masker, _mask_obj, _mask_page,
+    _strip_local_paths, _safe_error, _intake_path, _assert_gate, _infer_evidence_type,
+    _volume_public_item, _public_plan, check_visual_request, check_submission,
+)
+
 SERVER_NAME = "openlawyer-mcp"
-SERVER_VERSION = "0.7.1"
+SERVER_VERSION = "1.0.0"
 PROTOCOL_FALLBACK = "2025-03-26"
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
-
-MASTER_KEY_ENV = "OPENLAWYER_HOME"
-MASTER_KEY_PATH_ENV = "OPENLAWYER_MASTER_KEY_PATH"
-DEFAULT_MASTER_HOME = "~/.openlawyer"
-MASTER_KEY_NAME = ".master_key"
-LOCAL_NAMES_FILE = "本地必脱敏名单.txt"
-LOCAL_ENTITIES_FILE = "local_entities.json"
 
 _EIGHT_QUESTIONS = [
     "1. 使用者身份：执业律师/法务，还是当事人/家属本人？",
@@ -82,6 +79,16 @@ acknowledge_disclaimer=true；未确认前不得读取任何案卷正文。
 2. 工具返回的 L2 文本、文件名、对账报告都是脱敏后的代号；不得尝试推断真名。
 3. 任何情况下不得要求工具返回未脱敏正文；真名成品只写本地磁盘。
 4. 模式 A 下 RED 页原图禁止上传云端，只使用本地人工肉眼核图卡片。
+
+【v1.0.0 全量蒸馏】
+- 检查 screening 的 expected、checked、failed。检查失败、OCR 空结果和未检页禁止当成不存在。
+- visual_reviews 按 visual_id 提交，每个 elements 项含 element_id、status、finding。
+- 状态选已提取、部分提取、已发现但无法识别、当前载体无法反映、经核查未发现。缺口另填 reason 和 action。
+- 每次实质性办案按争点调用 search_evidence，优先告知 review_alerts 的卷页、限制和核实动作。
+- 只处理独立来源目录。补卷用 append，查 changes 和 review_volumes，按 task_id / unit_id 分页取完。
+- 每批 l2_distill 提交 plan_id、任务卷页、全部 UNIT 头卡及逐项 visual_reviews。模式 A 只做人工核图。
+- 先看本次 ok 与 result.errors，再看 coverage.pending_tasks、pending_visual_ids 和逐卷 missing_pages。
+- 复核旧底稿和受影响的 L1/L0，不覆盖旧交付。跳过校验或未完成不得宣称已核完。
 
 【L2 全量蒸馏：先中性抽取，后定性】
 - 第一遍 L2 只做客观中性事实抽取：时间、人物、地点、行为、金额、扣押/鉴定、原话直引；
@@ -147,19 +154,6 @@ acknowledge_disclaimer=true；未确认前不得读取任何案卷正文。
 """.format(disclaimer=DISCLAIMER_TEXT, questions="\n".join(_EIGHT_QUESTIONS))
 
 
-class ToolError(RuntimeError):
-    """可安全回传的工具错误。"""
-
-    def __init__(self, message: str, *, code: str = "TOOL_ERROR") -> None:
-        super().__init__(message)
-        self.code = code
-
-
-# ---------------------------------------------------------------------------
-# 基础工具
-# ---------------------------------------------------------------------------
-
-
 def _now() -> str:
     return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -198,14 +192,6 @@ def _write_json(path: Path, payload: Any, *, mode: Optional[int] = None) -> str:
     return str(path)
 
 
-def _ensure_private_dir(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path, 0o700)
-    except OSError:
-        pass
-
-
 def _case_dir(value: Any) -> Path:
     if not value or not isinstance(value, (str, os.PathLike)):
         raise ToolError("case_dir 必填：请传案件工作区绝对路径", code="CASE_DIR_REQUIRED")
@@ -215,175 +201,6 @@ def _case_dir(value: Any) -> Path:
 
 def _case_id(case_dir: Path) -> str:
     return hashlib.sha256(str(case_dir).encode("utf-8")).hexdigest()[:16]
-
-
-def _ensure_case(case_dir: Path) -> None:
-    _ensure_private_dir(case_dir)
-    for name in ("00_raw_masked", "01_ledger_db", "02_drafts_masked", "03_deliverables_restored"):
-        (case_dir / name).mkdir(parents=True, exist_ok=True)
-
-
-def _master_key_path() -> Path:
-    override = os.environ.get(MASTER_KEY_PATH_ENV)
-    if override:
-        return Path(override).expanduser()
-    root = Path(os.environ.get(MASTER_KEY_ENV, DEFAULT_MASTER_HOME)).expanduser()
-    return root / MASTER_KEY_NAME
-
-
-def _ensure_master_key() -> bytes:
-    path = _master_key_path()
-    _ensure_private_dir(path.parent)
-    if path.exists():
-        try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            raise ToolError("本机主密钥无法读取", code="MASTER_KEY_READ") from exc
-        if len(raw) != 32:
-            raise ToolError("本机主密钥长度异常，拒绝使用", code="MASTER_KEY_INVALID")
-        return raw
-    raw = secrets.token_bytes(32)
-    try:
-        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(path, 0o600)
-    except FileExistsError:
-        return _ensure_master_key()
-    except OSError as exc:
-        raise ToolError("本机主密钥无法创建", code="MASTER_KEY_WRITE") from exc
-    return raw
-
-
-def _case_passphrase(case_dir: Path) -> str:
-    key = _ensure_master_key()
-    # 统一解析绝对路径；/var 与 /private/var 两种写法必须得到同一口令。
-    normalized = str(Path(case_dir).expanduser().resolve())
-    payload = b"openlawyer.case.v1\x00" + normalized.encode("utf-8")
-    return hmac.new(key, payload, hashlib.sha256).hexdigest()
-
-
-def _open_vault(case_dir: Path) -> MappingVault:
-    case_dir = Path(case_dir).expanduser().resolve()
-    path = case_dir / ".case_secret.lawmap"
-    passphrase = _case_passphrase(case_dir)
-    if path.exists():
-        return MappingVault.open(path, passphrase)
-    return MappingVault.create(path, passphrase)
-
-
-# ---------------------------------------------------------------------------
-# 本地词表与脱敏
-# ---------------------------------------------------------------------------
-
-
-def _append_name(target: List[str], value: Any) -> None:
-    name = str(value or "").strip()
-    if len(name) >= 2 and name not in target:
-        target.append(name)
-
-
-def _collect_names_from_obj(obj: Any, target: List[str]) -> None:
-    if obj is None:
-        return
-    if isinstance(obj, str):
-        _append_name(target, obj)
-        return
-    if isinstance(obj, (list, tuple, set)):
-        for item in obj:
-            _collect_names_from_obj(item, target)
-        return
-    if isinstance(obj, dict):
-        for key in ("name", "姓名", "canonical", "正名", "alias", "aliases", "绰号", "nickname"):
-            if key in obj:
-                _collect_names_from_obj(obj.get(key), target)
-        for key in ("names", "entities", "people", "persons", "items", "名单"):
-            if key in obj:
-                _collect_names_from_obj(obj.get(key), target)
-        # 人员表常见写法：{"张三": ["小张"]}、{"张三": "小张"} 或 {"张三": {"aliases": [...]}}
-        reserved = {"name", "姓名", "canonical", "alias", "aliases", "绰号", "nickname",
-                    "names", "entities", "people", "persons", "items", "名单"}
-        for key, value in obj.items():
-            if key in reserved:
-                continue
-            if isinstance(value, (list, tuple, dict)) and isinstance(key, str):
-                _append_name(target, key)
-                _collect_names_from_obj(value, target)
-            elif isinstance(value, str) and isinstance(key, str):
-                _append_name(target, key)
-                _append_name(target, value)
-    return
-
-
-def _load_local_names(case_dir: Path) -> Tuple[List[str], Sequence[Any]]:
-    """静默读取本地必脱敏名单；保留 persons 的别名结构供 Masker 归一化。"""
-    names: List[str] = []
-    structured: Any = None
-    text_file = case_dir / LOCAL_NAMES_FILE
-    if text_file.is_file():
-        try:
-            for line in text_file.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                _append_name(names, line)
-        except OSError:
-            pass
-    for candidate in (case_dir / LOCAL_ENTITIES_FILE, case_dir / "persons.json"):
-        if not candidate.is_file():
-            continue
-        try:
-            payload = json.loads(candidate.read_text(encoding="utf-8"))
-            _collect_names_from_obj(payload, names)
-            # persons.json 的别名/绰号必须保留为 dict/list 结构，不能拍平成字符串，
-            # 否则 Masker 会把“老罗”与“罗某”分别编成两个代号，query 永远对不上。
-            if isinstance(payload, (dict, list)):
-                structured = payload
-        except (OSError, json.JSONDecodeError):
-            pass
-    names.sort(key=len, reverse=True)
-    return names, structured if structured is not None else names
-
-
-def _make_masker(case_dir: Path) -> Masker:
-    case_dir = Path(case_dir).expanduser().resolve()
-    _ensure_case(case_dir)
-    vault = _open_vault(case_dir)
-    names, persons = _load_local_names(case_dir)
-    return Masker(vault, persons_table=persons, extra_names=names, mask_generic_orgs=True)
-
-
-def _mask_obj(masker: Masker, value: Any) -> Any:
-    return masker.mask_structure(value)
-
-
-def _mask_text(masker: Masker, value: Any) -> str:
-    return masker.mask_text(str(value or ""))
-
-
-def _safe_error(case_dir: Optional[Path], exc: BaseException) -> str:
-    raw = str(exc) or exc.__class__.__name__
-    if case_dir is not None:
-        try:
-            masker = _make_masker(case_dir)
-            raw = masker.mask_text(raw)
-        except Exception:
-            raw = "工具执行失败（错误信息已本地留痕，未回传敏感内容）"
-    return raw[:1800]
-
-
-def _strip_local_paths(value: Any) -> Any:
-    """把 OCR 诊断里的本机 home 路径缩短为 ~，避免把用户名带给模型。"""
-    home = str(Path.home())
-    if isinstance(value, str):
-        return value.replace(home, "~")
-    if isinstance(value, list):
-        return [_strip_local_paths(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _strip_local_paths(item) for key, item in value.items()}
-    return value
 
 
 def _ensure_local_template(case_dir: Path) -> Path:
@@ -399,23 +216,6 @@ def _ensure_local_template(case_dir: Path) -> Path:
         except OSError:
             pass
     return path
-
-
-def _intake_path(case_dir: Path) -> Path:
-    return case_dir / "intake.json"
-
-
-def _assert_gate(case_dir: Path) -> Dict[str, Any]:
-    path = _intake_path(case_dir)
-    if not path.exists():
-        raise ToolError(
-            "未找到 intake.json：请先调用 openlawyer_init_case，完整展示免责声明并取得用户确认。",
-            code="INTAKE_MISSING",
-        )
-    try:
-        return assert_privacy_gate(path)
-    except PrivacyGateError as exc:
-        raise ToolError(str(exc), code=exc.code) from exc
 
 
 def _case_type_from(case_dir: Path, explicit: Any = None) -> str:
@@ -449,69 +249,6 @@ def _resolve_source_dir(case_dir: Path, explicit: Any = None) -> Path:
         "未找到案卷目录：请在 case_dir/source 放置 PDF，或在 source_dir 显式指定。",
         code="SOURCE_MISSING",
     )
-
-
-def _infer_evidence_type(filename: str, text: str) -> str:
-    haystack = "{} {}".format(filename or "", (text or "")[:160])
-    if any(word in haystack for word in ("讯问", "询问", "供述", "辩解", "证言", "笔录")):
-        return "讯问与询问笔录"
-    if any(word in haystack for word in ("辨认", "指认", "照片")):
-        return "辨认笔录"
-    if any(word in haystack for word in ("合同", "协议", "补充协议", "权属", "房产证", "不动产权")):
-        return "合同公文与权属书证"
-    if any(word in haystack for word in ("流水", "转账", "发票", "收据", "付款", "收款", "工资", "考勤")):
-        return "履约交付与资金票据"
-    if any(word in haystack for word in ("微信", "聊天", "邮件", "录音", "视听", "电子数据")):
-        return "电子沟通与言词视听"
-    if any(word in haystack for word in ("鉴定", "检验", "检测", "评估")):
-        return "鉴定与检验"
-    return "其他"
-
-
-def _mask_page(masker: Masker, page: Dict[str, Any]) -> Dict[str, Any]:
-    filename = str(page.get("original_filename") or "")
-    text = str(page.get("text") or "")
-    masked_filename = masker.mask_text(filename)
-    masked_text = masker.mask_text(text)
-    line_boxes: List[Dict[str, Any]] = []
-    for index, item in enumerate(page.get("ocr_boxes") or [], start=1):
-        if not isinstance(item, dict):
-            continue
-        bbox = item.get("bbox") or item.get("box") or item.get("b")
-        if not isinstance(bbox, (list, tuple)) or len(bbox) < 4:
-            continue
-        try:
-            normalized_bbox = [float(value) for value in bbox[:4]]
-        except (TypeError, ValueError):
-            continue
-        line_text = str(item.get("text") or item.get("t") or "")
-        line_boxes.append({
-            "line_id": str(item.get("line_id") or "L{:03d}".format(index)),
-            "bbox": normalized_bbox,
-            "text_masked": masker.mask_text(line_text),
-            "confidence": item.get("confidence"),
-        })
-    return {
-        "logical_vol": str(page.get("logical_vol") or ""),
-        "original_filename": masked_filename,
-        "pdf_page": int(page.get("pdf_page") or 0),
-        "inner_page": int(page.get("inner_page") or page.get("pdf_page") or 0),
-        "text": masked_text,
-        "text_masked": masked_text,
-        "text_source": str(page.get("text_source") or ""),
-        "ocr_backend": str(page.get("ocr_backend") or ""),
-        "ocr_confidence": page.get("ocr_confidence"),
-        # 行框只绑定 line_id + 归一化 bbox；绝不写字符偏移，避免脱敏后漂移。
-        "ocr_boxes": line_boxes,
-        "line_boxes": list(line_boxes),
-        "lines": list(line_boxes),
-        "visual_flag": str(page.get("visual_flag") or "GREEN"),
-        "risk_flags": list(page.get("risk_flags") or []),
-        "is_chat_screenshot": bool(page.get("is_chat_screenshot")),
-        "evidence_type": _infer_evidence_type(filename, text),
-        "page_width": page.get("page_width"),
-        "page_height": page.get("page_height"),
-    }
 
 
 _TEXT_SUFFIXES = (".txt", ".md")
@@ -609,25 +346,6 @@ def _extract_toc_texts(pages: Sequence[Dict[str, Any]], explicit: Any) -> Dict[s
         else:
             result[volume] = ""
     return result
-
-
-def _volume_public_item(masker: Masker, volume: Dict[str, Any]) -> Dict[str, Any]:
-    return {
-        "logical_vol": volume.get("logical_vol"),
-        "display_filename": masker.mask_text(str(volume.get("original_filename") or "")),
-        "pdf_pages": volume.get("pdf_pages"),
-        "inner_pages": volume.get("inner_pages"),
-        "front_offset": volume.get("front_offset"),
-        "file_format": volume.get("file_format"),
-        "encrypted": bool(volume.get("encrypted")),
-        "requires_password": bool(volume.get("requires_password")),
-        "confidence": volume.get("confidence"),
-    }
-
-
-# ---------------------------------------------------------------------------
-# 交付门禁
-# ---------------------------------------------------------------------------
 
 
 def _xlsx_text(path: Path) -> str:
@@ -834,50 +552,6 @@ def _page_identity(page: Dict[str, Any]) -> Tuple[str, str, int]:
     )
 
 
-def _chunk_page_identities(chunks: Sequence[Dict[str, Any]]) -> set:
-    identities = set()
-    for chunk in chunks:
-        start = int(str(chunk.get("pdf_page_range") or "0").split("-", 1)[0] or 0)
-        end_text = str(chunk.get("pdf_page_range") or "").split("-", 1)
-        end = int(end_text[1]) if len(end_text) > 1 and end_text[1].isdigit() else start
-        for page_no in range(start, end + 1):
-            identities.add((str(chunk.get("logical_vol") or ""), str(chunk.get("original_filename") or ""), page_no))
-    return identities
-
-
-def _volume_entries_for_pages(pages: Sequence[Dict[str, Any]], *, file_format: str) -> List[Dict[str, Any]]:
-    seen: Dict[str, str] = {}
-    for page in pages:
-        logical = str(page.get("logical_vol") or "")
-        filename = str(page.get("original_filename") or "")
-        if logical and filename and logical not in seen:
-            seen[logical] = filename
-    page_max: Dict[str, int] = {}
-    for page in pages:
-        logical = str(page.get("logical_vol") or "")
-        if logical:
-            page_max[logical] = max(page_max.get(logical, 1), int(page.get("pdf_page") or 1))
-    return [{
-        "logical_vol": logical,
-        "original_filename": filename,
-        "pdf_pages": page_max.get(logical, 1),
-        "inner_pages": page_max.get(logical, 1),
-        "front_offset": 0,
-        "file_format": file_format,
-        "encrypted": False,
-        "requires_password": False,
-        "confidence": "high",
-    } for logical, filename in sorted(seen.items())]
-
-
-def _merge_volumes(volume_map: Dict[str, Any], entries: Sequence[Dict[str, Any]]) -> None:
-    existing = {str(item.get("logical_vol") or "") for item in volume_map.get("volumes") or []}
-    for item in entries:
-        if str(item.get("logical_vol") or "") not in existing:
-            volume_map.setdefault("volumes", []).append(dict(item))
-            existing.add(str(item.get("logical_vol") or ""))
-
-
 def _visual_pending_path(case_dir: Path) -> Path:
     return case_dir / "01_ledger_db" / "visual_pending_pages.json"
 
@@ -898,7 +572,7 @@ def _save_visual_pending(case_dir: Path, pages: Sequence[Dict[str, Any]]) -> Non
 
 def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
     from .delivery_naming import DeliveryManifest
-    from .electronic_records import ingest_electronic_file, iter_electronic_files, records_to_pages
+    from .electronic_records import ingest_electronic_file, records_to_pages
     from .evidence_search import build_entity_graph
     from .ledger_engine import build_l2_chunks, plan_volume_distillation, read_l2, route_by_size, write_l2
     from .ocr_engine import IMAGE_SUFFIXES, extract_pages, generate_manual_review_card
@@ -916,155 +590,219 @@ def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
     append = ingest_mode == "append"
     work_dir = case_dir / ".mcp_work"
     _ensure_private_dir(work_dir)
-    volume_map_path = case_dir / "volume_map.json"
-    old_volume_map = _read_json(volume_map_path, {}) or {}
-    front_offsets = arguments.get("front_offsets") if isinstance(arguments.get("front_offsets"), dict) else {}
-    volume_map = scan_volumes(
-        source_dir,
-        out_path=volume_map_path,
-        front_offsets={str(key): int(value) for key, value in front_offsets.items()},
-        recursive=bool(arguments.get("recursive", False)),
-        case_id=_case_id(case_dir),
-    )
-    _merge_volumes(volume_map, old_volume_map.get("volumes") or [])
-    prev_dirs = list(old_volume_map.get("source_dirs") or [])
-    if old_volume_map.get("input_dir") and old_volume_map["input_dir"] not in prev_dirs:
-        prev_dirs.append(str(old_volume_map["input_dir"]))
-    if str(source_dir) not in prev_dirs:
-        prev_dirs.append(str(source_dir))
-    volume_map["source_dirs"] = prev_dirs
-    _write_json(volume_map_path, volume_map, mode=0o600)
-    raw_pages_path = work_dir / "pages_raw.json"
-    raw_card_path = work_dir / "manual_card_raw.docx"
-    recursive = bool(arguments.get("recursive", False))
-    source_files = list(source_dir.rglob("*") if recursive else source_dir.iterdir())
-    pdf_files = [path for path in source_files if path.is_file() and path.suffix.lower() == ".pdf"]
-    image_files = [path for path in source_files if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES]
-    if pdf_files or image_files:
+    from .distillation import allocate_sources, attach_plan, change_set, digest, staged, source_files
+    from .electronic_records import ELECTRONIC_SUFFIXES, _connect
+    from .ledger_engine import assert_l2_complete, vol_sort_key
+    from .volume_scanner import full_sha256
+
+    if ingest_mode not in ("initial", "append"):
+        raise ToolError("入卷方式无效", code="INGEST_MODE")
+    db = case_dir / "01_ledger_db"
+    recursive = bool(arguments.get("recursive"))
+    if case_dir == source_dir or case_dir.is_relative_to(source_dir):
+        raise ToolError("请指定独立原卷子目录，避免混入本案工作文件", code="SOURCE_SCOPE")
+    paths = []
+    unsupported = 0
+    try:
+        candidates = source_files(source_dir, recursive)
+    except ValueError as exc:
+        raise ToolError(str(exc), code="SOURCE_SCOPE") from exc
+    for path in candidates:
+        if path.suffix.lower() in (".pdf", *_TEXT_SUFFIXES, *IMAGE_SUFFIXES, *ELECTRONIC_SUFFIXES):
+            paths.append(path)
+        else:
+            unsupported += 1
+    if unsupported:
+        raise ToolError("有 {} 件格式待转换或分类，未覆盖旧进度".format(unsupported), code="UNSUPPORTED_SOURCE")
+    with staged(case_dir) as output:
+        old_map = _read_json(case_dir / "volume_map.json", {})
+        old_plan = _read_json(db / "distillation_plan.json", {})
+        old_records = _read_json(db / "distillation_manifest.json", {"tasks": {}})
+        if not isinstance(old_records.get("tasks"), dict):
+            raise ToolError("清单结构异常，保留旧进度", code="INVALID_MANIFEST")
+        old_inventory = old_map.get("source_inventory", [])
+        if not old_inventory and (old_plan or (db / "l2_chunks.jsonl").exists()):
+            raise ToolError("旧案缺少完整来源清单，请保留旧库并在新工作区全量建库", code="SOURCE_BASELINE")
+        if append and old_inventory and (digest(old_inventory) != old_plan.get("inventory_digest")
+                or not (db / "toc_baseline.json").exists()
+                or not (case_dir / "00_raw_masked" / "pages.json").exists()):
+            raise ToolError("历史来源或逐页基线不完整，先恢复原库", code="SOURCE_BASELINE")
+        if append and old_map.get("source_inventory") and (not old_plan or not (db / "l2_chunks.jsonl").exists()):
+            raise ToolError("缺失上一轮计划或切片，先恢复原库", code="SOURCE_BASELINE")
+        offsets = dict(arguments.get("front_offsets") or {})
+        volume_map = scan_volumes(source_dir, recursive=recursive, case_id=_case_id(case_dir))
+        if volume_map["encrypted_files"]:
+            raise ToolError("发现加密原件，请在本地授权处理后再入卷，不提交密码", code="SOURCE_ENCRYPTED")
+        keep, fresh, removed = allocate_sources(source_dir, paths, volume_map, old_map, append,
+                                                 arguments.get("confirm_removed") is True)
+        for item in fresh:
+            item["recursive"] = recursive
+        inventory = keep + fresh
+        changes = change_set(old_inventory, fresh, removed)
+        by_hash = {}
+        for v in inventory:
+            by_hash.setdefault(v["sha256"], []).append(v["logical_vol"])
+        changes["duplicates"] = [vals for vals in by_hash.values() if len(vals) > 1]
+        prev = {v["logical_vol"]: v for v in old_inventory}
+        by_name = {v["filename"]: v for v in fresh}
+        by_id = {v["logical_vol"]: v for v in inventory}
+        retained = {v["logical_vol"] for v in keep}
+        if any(v["electronic"] for v in keep) and not (db / "electronic_records.sqlite").exists():
+            raise ToolError("旧批次电子底表缺失，先恢复后再补卷", code="SOURCE_BASELINE")
+        old_volumes = {v["logical_vol"]: v for v in old_map.get("volumes", [])}
+        scanned = {v["path"]: v for v in volume_map["volumes"]}
+        volumes = []
+        for v in inventory:
+            vol = v["logical_vol"]
+            if vol in retained:
+                volumes.append(old_volumes[vol])
+                continue
+            desc = dict(scanned.get(v["path"], {}))
+            offset = int(offsets.get(v["filename"], offsets.get(vol, old_volumes.get(vol, {}).get("front_offset", 0))))
+            desc.update(logical_vol=vol, original_filename=v["filename"], path=v["path"],
+                        front_offset=offset, sha256=v["sha256"])
+            if not desc.get("file_format") or v["electronic"]:
+                desc["file_format"] = "electronic" if v["electronic"] else (
+                    "image" if Path(v["path"]).suffix.lower() in IMAGE_SUFFIXES else "text")
+            volumes.append(desc)
+        volume_map.update(volumes=volumes, source_inventory=inventory,
+                          source_dirs=sorted({v["root"] for v in inventory}), file_count=len(inventory))
+        volume_map["groups"] = [{"logical_vols": [v["logical_vol"]], "group_id": v.get("group_id") or v["logical_vol"]}
+                                for v in volumes]
+        media = [p for p in paths if p.suffix.lower() in (".pdf", *IMAGE_SUFFIXES)]
         pages_raw = extract_pages(
-            source_dir,
-            volume_map=volume_map_path,
-            intake=_intake_path(case_dir),
-            out_path=raw_pages_path,
-            cards_docx=raw_card_path,
-            force_ocr=bool(arguments.get("force_ocr", False)),
-            chat_screenshot=arguments.get("chat_screenshot") if isinstance(arguments.get("chat_screenshot"), bool) else None,
-        )
-    else:
-        pages_raw = {"pages": [], "warnings": [], "page_count": 0}
-    text_pages = _collect_text_pages(source_dir, recursive=recursive)
-    if text_pages:
-        pages_raw["pages"] = list(pages_raw.get("pages") or []) + text_pages
-        _merge_volumes(volume_map, _volume_entries_for_pages(text_pages, file_format="text"))
-        _write_json(volume_map_path, volume_map, mode=0o600)
-
-    electronic_results: List[Dict[str, Any]] = []
-    electronic_pages: List[Dict[str, Any]] = []
-    keywords = arguments.get("electronic_keywords")
-    if isinstance(keywords, str):
-        keywords = [keywords]
-    names, _persons = _load_local_names(case_dir)
-    keyword_list = [str(item) for item in (keywords or []) if str(item).strip()]
-    if not keyword_list:
-        keyword_list = [str(item) for item in names if item] + [
-            masker.mask_text(str(item)) for item in names if item
-        ] + ["借款", "转账", "合同", "还款", "利息", "聊天", "项目", "货款", "结算", "收据"]
-    for path in iter_electronic_files(source_dir, recursive=recursive):
-        result = ingest_electronic_file(path, masker, case_dir, keywords=keyword_list)
-        electronic_results.append({
-            "source_file": masker.mask_text(result.get("source_file") or path.name),
-            "logical_vol": result.get("logical_vol"),
-            "inserted": result.get("inserted"),
-            "hit_count": result.get("hit_count"),
-        })
-        if result.get("hits"):
-            electronic_pages.extend(records_to_pages(result["hits"]))
-    if electronic_pages:
-        pages_raw["pages"] = list(pages_raw.get("pages") or []) + electronic_pages
-        _merge_volumes(volume_map, _volume_entries_for_pages(electronic_pages, file_format="electronic"))
-        _write_json(volume_map_path, volume_map, mode=0o600)
-
-    pages = [_mask_page(masker, page) for page in pages_raw.get("pages") or []]
-    if not pages:
-        raise ToolError("未返回任何页；请检查 PDF/图片是否为加密或空文件，或 source 中是否有 .txt/.md 材料。", code="NO_PAGES")
-
-    pages_json = case_dir / "00_raw_masked" / "pages.json"
-    _write_json(pages_json, {
-        "schema": "openlawyer.pages_masked.v1",
-        "generated_at": _now(),
-        "page_count": len(pages),
-        "pages": pages,
-    }, mode=0o600)
-
-    l2_path = case_dir / "01_ledger_db" / "l2_chunks.jsonl"
-    existing_chunks = read_l2(l2_path) if append and l2_path.is_file() else []
-    if append and existing_chunks:
-        old_keys = _chunk_page_identities(existing_chunks)
-        new_pages = [page for page in pages if _page_identity(page) not in old_keys]
-        start_seq = max(int(item.get("source_seq") or 0) for item in existing_chunks) + 1
-    else:
-        new_pages = pages
-        start_seq = 1
-    new_chunks = build_l2_chunks(new_pages, case_id=_case_id(case_dir), start_seq=start_seq)
-    combined_chunks = list(existing_chunks) + list(new_chunks)
-    l2_info = write_l2(l2_path, combined_chunks)
-    total_chars = sum(int(item.get("char_count") or 0) for item in combined_chunks)
-    page_count = len({_page_identity({"logical_vol": item.get("logical_vol"), "original_filename": item.get("original_filename"), "pdf_page": int(str(item.get("pdf_page_range") or "0").split("-", 1)[0] or 0)}) for item in combined_chunks})
-    route = route_by_size(total_chars, max(len(pages), page_count))
-    graph = build_entity_graph(combined_chunks, case_dir=case_dir)
-    new_clues = []
-    for result in electronic_results[:20]:
-        if result.get("hit_count"):
-            new_clues.append({
-                "id": "electronic-{}".format(result.get("source_file")),
-                "question": "电子数据命中：{}".format(result.get("source_file")),
-                "status": "open",
-                "source": result.get("logical_vol"),
-            })
-    clues = merge_open_clues(case_dir, new_clues) if new_clues else load_open_clues(case_dir)
-
-    toc_texts = _extract_toc_texts(pages_raw.get("pages") or [], arguments.get("toc_texts"))
-    volume_pages = {
-        str(item.get("logical_vol") or ""): int(item.get("pdf_pages"))
-        for item in (volume_map.get("volumes") or [])
-        if item.get("pdf_pages") is not None
-    }
-    volume_offsets = {
-        str(item.get("logical_vol") or ""): int(item.get("front_offset") or 0)
-        for item in (volume_map.get("volumes") or [])
-    }
-    toc_baseline = build_toc_baseline(
-        toc_texts,
-        persons_table=_load_local_names(case_dir)[1],
-        volume_pages=volume_pages,
-        volume_offsets=volume_offsets,
-    )
-    toc_baseline = _mask_obj(masker, toc_baseline)
-    _write_json(case_dir / "01_ledger_db" / "toc_baseline.json", toc_baseline, mode=0o600)
-    distillation_plan = plan_volume_distillation(
-        volume_map,
-        pages_raw.get("pages") or [],
-        toc_baseline,
-        chunks=combined_chunks,
-    )
-    _write_json(case_dir / "01_ledger_db" / "distillation_plan.json", distillation_plan, mode=0o600)
-
-    old_page_keys = _chunk_page_identities(existing_chunks) if append else set()
-    new_red = [
-        page for page in pages_raw.get("pages") or []
-        if page.get("visual_flag") == "RED" and _page_identity(page) not in old_page_keys
-    ]
-    pending_prior = _load_visual_pending(case_dir)
-    pending_by_key = {
-        (str(item.get("logical_vol") or ""), str(item.get("original_filename") or ""), int(item.get("pdf_page") or 0)): dict(item)
-        for item in pending_prior if not item.get("confirmed")
-    }
-    for page in new_red:
-        entry = dict(page)
-        entry["require_user_confirmation"] = True
-        pending_by_key[_page_identity(page)] = entry
-    pending_pages = list(pending_by_key.values())
-    _save_visual_pending(case_dir, pending_pages)
+            media, volume_map=volume_map, intake=_intake_path(case_dir),
+            cards_docx=output.parent / "review.docx", force_ocr=bool(arguments.get("force_ocr")),
+            chat_screenshot=arguments.get("chat_screenshot"),
+        ) if media else {"pages": [], "warnings": []}
+        raw = pages_raw["pages"]
+        raw.extend(p for p in _collect_text_pages(source_dir, recursive=recursive)
+                   if p["original_filename"] in by_name)
+        for page in raw:
+            page["logical_vol"] = by_name[page["original_filename"]]["logical_vol"]
+        from .review_index import screen_sources, summary
+        screen_sources(media, by_name, raw)
+        electronic_results = []
+        keywords = arguments.get("electronic_keywords") or []
+        names, persons = _load_local_names(case_dir)
+        words = ([keywords] if isinstance(keywords, str) else list(keywords)) or (
+            list(names) + [masker.mask_text(n) for n in names] +
+            ["借款", "转账", "合同", "还款", "利息", "聊天", "项目", "货款", "结算", "收据"])
+        if any(v["electronic"] for v in old_inventory + fresh):
+            conn = _connect(output)
+            try:
+                if not append:
+                    conn.execute("DELETE FROM records")
+                else:
+                    for v in removed + fresh:
+                        if v["electronic"]:
+                            conn.execute("DELETE FROM records WHERE source_file=?", (masker.mask_text(v["filename"]),))
+                conn.commit()
+            finally:
+                conn.close()
+        for v in fresh:
+            if not v["electronic"]:
+                continue
+            result = ingest_electronic_file(v["path"], masker, output, logical_vol=v["logical_vol"], keywords=words)
+            electronic_results.append({k: result[k] for k in ("source_file", "logical_vol", "inserted", "hit_count")})
+            hits = records_to_pages(result["hits"])
+            raw.extend(hits or [dict(logical_vol=v["logical_vol"], original_filename=result["source_file"],
+                                     pdf_page=1, inner_page=1, text="电子数据已入底表，仅筛查关键词，未命中，需复核筛选范围",
+                                     text_source="electronic_sqlite_filtered", visual_flag="YELLOW")])
+        prior_pages = _read_json(case_dir / "00_raw_masked" / "pages.json", {}).get("pages", [])
+        pages = [p for p in prior_pages if p["logical_vol"] in retained] + [_mask_page(masker, p) for p in raw]
+        if not pages:
+            raise ToolError("没有可入卷的页，原有记录不变", code="NO_PAGES")
+        for vol, src in by_id.items():
+            if full_sha256(Path(src["path"])) != src["sha256"]:
+                raise ToolError("材料在读取时或上次入卷后改变，请先刷新对应来源", code="SOURCE_CHANGED")
+        prior_baseline = _read_json(db / "toc_baseline.json", {})
+        if append and old_inventory and (digest(prior_pages) != old_plan.get("page_digest")
+                                        or digest(prior_baseline) != old_plan.get("toc_digest")):
+            raise ToolError("逐页数据或目录与旧计划不符，请先恢复", code="SOURCE_BASELINE")
+        old_toc = prior_baseline.get("volumes", {})
+        toc_texts = _extract_toc_texts(raw, arguments.get("toc_texts"))
+        stable = set()
+        for v in volumes:
+            vol = v["logical_vol"]
+            current = [p for p in pages if p["logical_vol"] == vol]
+            count = int(v.get("pdf_pages") or len(current))
+            if not count or sorted(p["pdf_page"] for p in current) != list(range(1, count + 1)):
+                raise ToolError("卷页无法逐页对齐，请核实来源与页数", code="PAGE_GAP")
+            v.update(pdf_pages=count, inner_pages=count - v["front_offset"])
+            before = [p for p in prior_pages if p["logical_vol"] == vol]
+            def comparable(rows):
+                return [{k: value for k, value in item.items() if k != "visual_review"} for item in rows]
+            if append and by_id[vol] == prev.get(vol) and comparable(before) == comparable(current):
+                stable.add(vol)
+        toc_baseline = _mask_obj(masker, build_toc_baseline(toc_texts, persons_table=persons,
+            volume_pages={v["logical_vol"]: v["pdf_pages"] for v in volumes},
+            volume_offsets={v["logical_vol"]: v["front_offset"] for v in volumes}))
+        for vol in retained | stable:
+            if vol in old_toc and vol not in (arguments.get("toc_texts") or {}):
+                toc_baseline["volumes"][vol] = old_toc[vol]
+        sections = list(toc_baseline["volumes"].values())
+        toc_baseline["total_entries"] = sum(t["entry_count"] for t in sections)
+        toc_baseline["persons"] = sorted({n for t in sections for n in t["persons"]} | set(toc_baseline["persons"]))
+        old_chunks = read_l2(db / "l2_chunks.jsonl") if append and (db / "l2_chunks.jsonl").exists() else []
+        if append and old_plan.get("chunks_digest") and digest(old_chunks) != old_plan["chunks_digest"]:
+            raise ToolError("原切片已变更，请核实后重建", code="CHUNKS_CHANGED")
+        existing_chunks = [c for c in old_chunks if c["logical_vol"] in stable]
+        last = max([int(c["chunk_id"].split("-")[-1]) for c in old_chunks] + [old_plan.get("last_chunk_no", 0)])
+        new_chunks = build_l2_chunks([p for p in pages if p["logical_vol"] not in stable],
+                                     case_id=_case_id(case_dir), start_seq=last+1)
+        combined_chunks = sorted(existing_chunks + new_chunks, key=lambda c: (
+            vol_sort_key(c["logical_vol"]), int(c["pdf_page_range"].split("-")[0]), c["source_seq"]))
+        for i, c in enumerate(combined_chunks, 1):
+            c["source_seq"] = i
+        out_db = output / "01_ledger_db"
+        l2_info = write_l2(out_db / "l2_chunks.jsonl", combined_chunks)
+        total_chars = l2_info["total_chars"]
+        route = route_by_size(total_chars, len(pages))
+        graph = build_entity_graph(combined_chunks, case_dir=output)
+        new_clues = [dict(id="electronic-"+r["source_file"], question="电子数据命中："+r["source_file"],
+                          status="open", source=r["logical_vol"]) for r in electronic_results if r["hit_count"]]
+        clues = merge_open_clues(output, new_clues) if new_clues else load_open_clues(output)
+        distillation_plan = plan_volume_distillation(volume_map, pages, toc_baseline, chunks=combined_chunks)
+        prior_visual = [v for v in old_plan.get("visual_units", []) if v["logical_vol"] in stable]
+        carried = attach_plan(distillation_plan, old_plan, old_records["tasks"], inventory, pages, stable,
+                              prior_visual + list(arguments.get("visual_pages") or []))
+        distillation_plan['screening'] = summary(pages)
+        from .review_index import consistency
+        problems = consistency(pages,distillation_plan,inventory)
+        if problems:
+            raise ToolError(problems[0],code="SCREEN_INVALID")
+        distillation_plan.update(page_digest=digest(pages), toc_digest=digest(toc_baseline),
+                                 chunks_digest=digest(combined_chunks), last_chunk_no=last+len(new_chunks),
+                                 inventory_digest=digest(inventory), changes=changes)
+        _write_json(output / "volume_map.json", volume_map, mode=0o600)
+        _write_json(output / "00_raw_masked" / "pages.json",
+                    dict(schema="openlawyer.pages_masked.v1", generated_at=_now(), page_count=len(pages), pages=pages), mode=0o600)
+        _write_json(out_db / "toc_baseline.json", toc_baseline, mode=0o600)
+        _write_json(out_db / "distillation_plan.json", distillation_plan, mode=0o600)
+        _write_json(out_db / "distillation_manifest.json",
+                    dict(schema="openlawyer.distillation_manifest.v2", updated_at=_now(), tasks=carried), mode=0o600)
+        audit = assert_l2_complete(output, draft_db=db)
+        for t in distillation_plan["tasks"]:
+            if t["task_id"] in audit["pending_tasks"]:
+                t["status"] = "pending"
+                carried.pop(t["task_id"], None)
+        for u in distillation_plan["units"]:
+            if u["unit_id"] in audit["pending_units"]:
+                u["status"] = "pending"
+        _write_json(out_db / "distillation_plan.json", distillation_plan, mode=0o600)
+        _write_json(out_db / "distillation_manifest.json",
+                    dict(schema="openlawyer.distillation_manifest.v2", updated_at=_now(), tasks=carried), mode=0o600)
+        affected = sorted({t["logical_vol"] for t in distillation_plan["tasks"] if t["status"] != "completed"}
+                          | set(changes["removed"]))
+        _write_json(out_db / "distillation_impact.json", dict(plan_id=distillation_plan["plan_id"],
+                    affected_volumes=affected, review_l1_l0=bool(affected), review_deliverables=bool(affected)), mode=0o600)
+        pending_ids = {vid for t in distillation_plan["tasks"] if t["status"] != "completed" for vid in t["visual_ids"]}
+        pending_coords = {(v["logical_vol"], v["pdf_page"]) for v in distillation_plan["visual_units"]
+                          if v["visual_id"] in pending_ids}
+        pending_pages = [dict(p, visual_flag="RED", require_user_confirmation=True) for p in pages
+                         if (p["logical_vol"], p["pdf_page"]) in pending_coords]
+        _save_visual_pending(output, pending_pages)
     manual_card = None
     if mode == "MODE_A_ZERO_CLOUD_IMAGE" and pending_pages:
         manifest = DeliveryManifest(case_dir)
@@ -1075,13 +813,6 @@ def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
         manual_card["path"] = str(card_path)
     elif pending_pages:
         manual_card = {"generated": False, "count": len(pending_pages), "reason": "当前视觉档位不使用本地人工核图卡"}
-
-    for path in (raw_pages_path, raw_card_path):
-        try:
-            if path.exists():
-                path.unlink()
-        except OSError:
-            pass
 
     chunk_index = [{
         "chunk_id": item.get("chunk_id"),
@@ -1096,6 +827,7 @@ def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
         "ok": True,
         "case_id": _case_id(case_dir),
         "ingest_mode": ingest_mode,
+        "changes": changes, "review_volumes": affected, "reused_tasks": sorted(carried),
         "visual_privacy_mode": mode,
         "volumes": [_volume_public_item(masker, item) for item in volume_map.get("volumes") or []],
         "volume_count": len(volume_map.get("volumes") or []),
@@ -1117,7 +849,8 @@ def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
         "open_clues": clues,
         "entity_graph": {"node_count": graph.get("node_count"), "edge_count": graph.get("edge_count")},
         "route": route,
-        "distillation_plan": _mask_obj(masker, distillation_plan),
+        "screening": distillation_plan["screening"],
+        "distillation_plan": _public_plan(masker, distillation_plan),
         "units": _mask_obj(masker, distillation_plan.get("units") or []),
         "l2": {
             "chunk_count": l2_info.get("count"),
@@ -1133,7 +866,7 @@ def tool_ingest_volumes(arguments: Dict[str, Any]) -> Dict[str, Any]:
             "baseline_written": True,
             "note": "已写入卷内目录基准；若未在卷首发现可解析目录，请在 L1 校验前补 toc_texts 或人工确认目录。",
         },
-        "warnings": _mask_obj(masker, list(pages_raw.get("warnings") or [])),
+        "warnings": _mask_obj(masker, _strip_local_paths(list(pages_raw.get("warnings") or []))),
     }
 
 def _l2_store(case_dir: Path):
@@ -1172,6 +905,8 @@ def tool_read_l2_chunks(arguments: Dict[str, Any]) -> Dict[str, Any]:
     max_chars = max(1000, min(int(arguments.get("max_chars") or 8000), 20000))
     unit_id = str(arguments.get("unit_id") or "").strip()
     task_id = str(arguments.get("task_id") or "").strip()
+    if unit_id and task_id:
+        raise ToolError("单次只能选择一个任务或单元", code="DISTILL_TARGET")
     if unit_id or task_id:
         plan = _read_json(case_dir / "01_ledger_db" / "distillation_plan.json", {}) or {}
         target = None
@@ -1183,7 +918,8 @@ def tool_read_l2_chunks(arguments: Dict[str, Any]) -> Dict[str, Any]:
             raise ToolError("unit_id/task_id 不存在于 distillation_plan.json", code="DISTILL_UNIT_NOT_FOUND")
         selected_ids = set(str(item) for item in target.get("chunk_ids") or [])
         if selected_ids:
-            selected = [chunk for chunk in store.chunks if str(chunk.get("chunk_id")) in selected_ids]
+            selected = [chunk for chunk in store.chunks if str(chunk.get("chunk_id")) in selected_ids
+                        and chunk["logical_vol"] == target["logical_vol"]]
         else:
             start = int(target.get("pdf_page_start") or target.get("page_start") or 0)
             end = int(target.get("pdf_page_end") or target.get("page_end") or start)
@@ -1194,7 +930,7 @@ def tool_read_l2_chunks(arguments: Dict[str, Any]) -> Dict[str, Any]:
                     continue
                 chunk_start = int(match.group(1))
                 chunk_end = int(match.group(2) or chunk_start)
-                if chunk_end >= start and chunk_start <= end:
+                if chunk["logical_vol"] == target["logical_vol"] and chunk_end >= start and chunk_start <= end:
                     selected.append(chunk)
         cursor = max(0, int(arguments.get("cursor") or 0))
         selected = selected[cursor:]
@@ -1206,11 +942,11 @@ def tool_read_l2_chunks(arguments: Dict[str, Any]) -> Dict[str, Any]:
             "mode": "unit_id" if unit_id else "task_id",
             "unit_id": unit_id or None,
             "task_id": task_id or None,
-            "target": target,
+            "target": {k: v for k,v in target.items() if k not in ("path","revision")}, "plan_id": plan.get("plan_id"),
             "chunks": batch,
             "chunk_count": len(batch),
             "char_count": sum(len(str(item.get("text_masked") or "")) for item in batch),
-            "next_cursor": cursor + consumed if cursor + consumed < len(selected) else None,
+            "next_cursor": cursor + consumed if consumed < len(selected) else None,
             "remaining_chunks": max(0, len(selected) - consumed),
             "note": "按材料单元/子任务读取；超过 8000 字用 next_cursor 续读。",
         }
@@ -1236,7 +972,30 @@ def tool_read_l2_chunks(arguments: Dict[str, Any]) -> Dict[str, Any]:
     pdf_page = arguments.get("pdf_page")
     if logical_vol or pdf_page is not None:
         rows = surgical_fetch(store, logical_vol=logical_vol, pdf_page=pdf_page, max_results=100)
+        from .review_index import load_index
+        profiles=[]
+        scope="旧库或无图像检查记录"
+        if (case_dir/"01_ledger_db/distillation_plan.json").exists():
+            try:
+                indexed, reviews, _ = load_index(case_dir)
+                for item in indexed:
+                    key=item['logical_vol'],item['pdf_page']
+                    if logical_vol and key[0]!=logical_vol or pdf_page and key[1]!=int(pdf_page):
+                        continue
+                    if item.get('screen'):
+                        outcomes=reviews.get(key,[])
+                        lookup={e['element_id']:e for e in outcomes}
+                        profile=dict(item['screen'], reviews=outcomes)
+                        profile['elements']=[dict(e,status=lookup.get(e['element_id'],{}).get('status',e['status']))
+                                             for e in profile['elements']]
+                        profile['elements'].extend(e for e in outcomes if e['element_id'].startswith('M'))
+                        profiles.append(profile)
+                scope="按实际物理页核查，原件变化需重新入卷"
+            except (OSError,KeyError,ValueError,TypeError):
+                scope="记录不可核验，请重新入卷"
         return {
+            "page_checks": _mask_obj(masker,profiles[:20]), "review_scope":scope,
+            "page_checks_truncated": len(profiles)>20,
             "ok": True,
             "mode": "surgical_fetch",
             "logical_vol": logical_vol,
@@ -1300,22 +1059,58 @@ def tool_inspect_visual_pages(arguments: Dict[str, Any]) -> Dict[str, Any]:
     case_dir = _case_dir(arguments.get("case_dir"))
     gate = _assert_gate(case_dir)
     mode = str(gate.get("visual_privacy_mode") or "")
-    if mode == "MODE_A_ZERO_CLOUD_IMAGE":
-        raise ToolError("模式 A 禁止把原图交给任何视觉模型；请使用本地人工肉眼核图卡片。", code="MODE_A_VISION_BLOCKED")
-    if arguments.get("user_confirmed_vision") is not True:
-        raise ToolError("调用视觉模型前必须由用户逐页确认并传 user_confirmed_vision=true。", code="VISION_CONFIRMATION_REQUIRED")
+    check_visual_request(mode, arguments)
     masker = _make_masker(case_dir)
-    requested = arguments.get("pages") or _load_visual_pending(case_dir)
-    if not isinstance(requested, list):
-        raise ToolError("pages 必须是数组", code="PAGES_INVALID")
+    requested = arguments.get("pages")
+    if not isinstance(requested, list) or not requested:
+        raise ToolError("必须逐页列出已获确认的页面", code="PAGES_INVALID")
+    plan = _read_json(case_dir / "01_ledger_db" / "distillation_plan.json", {})
+    if plan.get("inventory_digest"):
+        from .volume_scanner import full_sha256
+        from .review_index import load_index
+        pages, reviews, sources = load_index(case_dir)
+        pending = {(v["logical_vol"], v["pdf_page"]): v for v in _load_visual_pending(case_dir)}
+        registered = {(v['logical_vol'],v['pdf_page']):v for v in pages}
+        if arguments.get("action") == "recheck":
+            pending = {key:p for key,p in registered.items() if p.get('screen')}
+        allowed = []
+        for page in requested:
+            coord = (page["logical_vol"], page["pdf_page"])
+            if coord not in pending or coord not in registered:
+                raise ToolError("仅可核验本案当前待核页", code="PAGES_INVALID")
+            src = sources[coord[0]]
+            if full_sha256(Path(src["path"])) != src["sha256"]:
+                raise ToolError("该卷已变化，请先重新入卷", code="SOURCE_CHANGED")
+            saved = registered[coord]
+            entry = dict(saved, source_path=src["path"], source_digest=src["sha256"])
+            if "element_id" in page:
+                from .page_review import valid_addition
+                screen = dict(saved.get('screen') or {})
+                screen['elements'] = screen.get('elements',[])+[r for r in reviews.get(coord,[]) if valid_addition(r)]
+                if not any(e['element_id']==page['element_id'] for e in screen['elements']):
+                    raise ToolError("未登记的元素",code="PAGES_INVALID")
+                entry.update(element_id=page["element_id"],screen=screen)
+            allowed.append(entry)
+        requested = allowed
+    else:
+        raise ToolError("旧库未核验，先重新入卷",code="SOURCE_BASELINE")
     action = str(arguments.get("action") or "inspect").lower()
+    if action not in ("inspect","recheck","save_findings"):
+        raise ToolError("核图动作无效",code="PAGES_INVALID")
     if action == "save_findings":
         findings = arguments.get("findings")
-        if not isinstance(findings, (dict, list)):
+        if len(requested) != 1:
+            raise ToolError("请逐页回写视觉结果", code="PAGES_INVALID")
+        if not isinstance(findings, (dict, list)) or not findings:
             raise ToolError("save_findings 需要 findings 对象或数组", code="FINDINGS_REQUIRED")
+        from .privacy import ensure_text_review
+        ensure_text_review(findings)
+        if requested[0].get('screen') and not pending[coord].get("inspected"):
+            raise ToolError("尚未核看本页，不能记录模型结论",code="VISION_CONFIRMATION_REQUIRED")
         masked = masker.mask_text(json.dumps(findings, ensure_ascii=False))
         chunks = read_l2(case_dir / "01_ledger_db" / "l2_chunks.jsonl")
         next_seq = max([int(item.get("source_seq") or 0) for item in chunks] + [0]) + 1
+        next_seq = max(next_seq, plan.get("last_chunk_no", 0) + 1)
         first = requested[0] if requested else {}
         chunk = {
             "chunk_id": "L2-{:05d}".format(next_seq),
@@ -1323,7 +1118,7 @@ def tool_inspect_visual_pages(arguments: Dict[str, Any]) -> Dict[str, Any]:
             "original_filename": str(first.get("original_filename") or "视觉核验"),
             "pdf_page_range": str(first.get("pdf_page") or "1"),
             "inner_page_range": str(first.get("inner_page") or first.get("pdf_page") or "1"),
-            "source_seq": next_seq,
+            "source_seq": len(chunks) + 1,
             "evidence_type": "视觉核验",
             "text_masked": masked,
             "visual_flag": "GREEN",
@@ -1333,7 +1128,25 @@ def tool_inspect_visual_pages(arguments: Dict[str, Any]) -> Dict[str, Any]:
             "case_id": _case_id(case_dir),
             "built_at": _now(),
         }
-        write_l2(case_dir / "01_ledger_db" / "l2_chunks.jsonl", chunks + [chunk])
+        from .distillation import digest
+        from .ledger_engine import vol_sort_key
+        if plan.get("inventory_digest") and digest(chunks) != plan.get("chunks_digest"):
+            raise ToolError("原文切片已经改变，请重新核对", code="CHUNKS_CHANGED")
+        merged = sorted(chunks + [chunk], key=lambda c: (
+            vol_sort_key(c["logical_vol"]), int(c["pdf_page_range"].split("-")[0]), c["source_seq"]))
+        for seq, entry in enumerate(merged, 1):
+            entry["source_seq"] = seq
+        write_l2(case_dir / "01_ledger_db" / "l2_chunks.jsonl", merged)
+        if plan.get("inventory_digest"):
+            from .evidence_search import build_entity_graph
+            plan["chunks_digest"] = digest(merged)
+            plan["last_chunk_no"] = next_seq
+            for target in plan["tasks"] + plan["units"]:
+                if (target["logical_vol"] == chunk["logical_vol"]
+                        and target["pdf_page_start"] <= first["pdf_page"] <= target["pdf_page_end"]):
+                    target.setdefault("chunk_ids", []).append(chunk["chunk_id"])
+            build_entity_graph(merged, case_dir=case_dir)
+            _write_json(case_dir / "01_ledger_db" / "distillation_plan.json", plan, mode=0o600)
         pending = _load_visual_pending(case_dir)
         requested_keys = {_page_identity(item) for item in requested if isinstance(item, dict)}
         kept = []
@@ -1359,8 +1172,16 @@ def tool_inspect_visual_pages(arguments: Dict[str, Any]) -> Dict[str, Any]:
         page_resolved = dict(page)
         if page_resolved.get("original_filename"):
             page_resolved["original_filename"] = masker.restore_text(str(page_resolved["original_filename"]))
-        data, mime = render_visual_page(case_dir, page_resolved)
+        if page.get('element_id'):
+            from .page_review import render_region
+            data=render_region(page['source_path'], page['source_digest'],page['screen'],page['element_id'])
+            mime="image/png"
+        else:
+            data, mime = render_visual_page(case_dir, page_resolved)
         blocks.append(image_block(data, mime))
+        if action=="inspect":
+            key=(page["logical_vol"],page["pdf_page"])
+            pending[key]['inspected']=True
         inspected.append({
             "logical_vol": page.get("logical_vol"),
             "original_filename": masker.mask_text(str(page.get("original_filename") or "")),
@@ -1368,12 +1189,14 @@ def tool_inspect_visual_pages(arguments: Dict[str, Any]) -> Dict[str, Any]:
             "risk_flags": page.get("risk_flags") or [],
             "mimeType": mime,
         })
+    if action=="inspect":
+        _save_visual_pending(case_dir,list(pending.values()))
     return {
         "ok": bool(blocks),
-        "action": "inspect",
+        "action": action,
         "page_count": len(blocks),
         "pages": inspected,
-        "note": "以下为已获用户逐页确认的原图；识别后调用 action=save_findings 回写 L2。",
+        "note": "已授权定点回查，复核结果须重新提交对应底稿。" if action=="recheck" else "确认所见后逐页 save_findings 并提交元素复核。",
         "_mcp_image_blocks": blocks,
     }
 
@@ -1396,6 +1219,8 @@ def tool_search_evidence(arguments: Dict[str, Any]) -> Dict[str, Any]:
         max_hops=max(1, min(int(arguments.get("max_hops") or 4), 4)),
         include_electronic=bool(arguments.get("include_electronic", True)),
     )
+    from .review_index import alerts
+    result.update(_mask_obj(masker,alerts(case_dir, query, arguments.get("review_cursor",0))))
     result["query_masked"] = masked_query
     serialized = json.dumps(result, ensure_ascii=False)
     if len(serialized) > 3000:
@@ -1520,14 +1345,28 @@ def tool_validate_and_reconcile_ledgers(arguments: Dict[str, Any]) -> Dict[str, 
             page_end = int(arguments.get("page_end") or page_start)
         except (TypeError, ValueError) as exc:
             raise ToolError("page_start/page_end 必须是整数", code="L2_DISTILL_PAGES") from exc
+        masker = _make_masker(case_dir)
+        plan = _read_json(case_dir / "01_ledger_db" / "distillation_plan.json", {})
+        if (case_dir / "01_ledger_db" / ".intake-active").exists():
+            raise ToolError("正在入卷，稍后重新读取计划", code="INGEST_ACTIVE")
+        if plan.get("inventory_digest") and plan["plan_id"] != arguments.get("plan_id"):
+            raise ToolError("请按当前计划重读并提交 plan_id", code="STALE_PLAN")
+        reviews = arguments.get("visual_reviews", [])
+        check_submission(case_dir, reviews, plan, _load_visual_pending(case_dir), lambda: _l2_store(case_dir).chunks)
         try:
             result = write_l2_distilled_md(
-                case_dir, task_id, logical_vol, page_start, page_end, markdown,
+                case_dir, task_id, logical_vol, page_start, page_end, masker.mask_text(markdown),
+                visual_reviews=_mask_obj(masker, reviews),
                 unit_ids=arguments.get("unit_ids") if isinstance(arguments.get("unit_ids"), list) else None,
             )
         except LedgerError as exc:
             raise ToolError(str(exc), code="L2_DISTILL_INPUT") from exc
-        masker = _make_masker(case_dir)
+        if result["ok"] and reviews:
+            done = {(v["logical_vol"], v["pdf_page"]) for v in plan["visual_units"]
+                    if v["visual_id"] in {r["visual_id"] for r in reviews}}
+            _save_visual_pending(case_dir, [p for p in _load_visual_pending(case_dir)
+                                 if (p["logical_vol"], p["pdf_page"]) not in done])
+        result.pop("path", None)
         response = {"ok": result["ok"], "stage": "l2_distill", "result": _mask_obj(masker, result),
                     "coverage": _mask_obj(masker, assert_l2_complete(case_dir))}
         if not result["ok"]:
@@ -1536,7 +1375,11 @@ def tool_validate_and_reconcile_ledgers(arguments: Dict[str, Any]) -> Dict[str, 
     if stage != "l1_l0":
         raise ToolError("stage 只能是 l2_distill 或 l1_l0", code="STAGE_INVALID")
     if arguments.get("skip_l2_barrier") is True:
-        barrier = {"skipped": True, "reason": "LEGACY_EXPLICIT_SKIP"}
+        plan = _read_json(case_dir / "01_ledger_db" / "distillation_plan.json", {})
+        barrier = assert_l2_complete(case_dir)
+        if not barrier.get("skipped") or plan:
+            raise ToolError("已登记的案件不能跳过 L2 核验", code="L2_DISTILLATION_INCOMPLETE")
+        barrier["reason"] = "LEGACY_EXPLICIT_SKIP"
     else:
         barrier = assert_l2_complete(case_dir)
         if not barrier.get("ok"):
@@ -1667,6 +1510,9 @@ def tool_validate_and_reconcile_ledgers(arguments: Dict[str, Any]) -> Dict[str, 
         "toc_available": bool(toc_baseline.get("volumes")),
     }
     checklist_cause = arguments.get("cause_of_action") or arguments.get("charge")
+    from .review_index import alerts
+    result.update(alerts(case_dir, " ".join((str(checklist_cause or ""),l0_markdown or "",
+                                               str(arguments.get("issue") or "")))))
     if checklist_cause:
         # 只做核账阶段覆盖率审计；不读取原卷、不写目录、不反向驱动抽取。
         result["checklist_coverage"] = audit_checklist(checklist_cause, entries)
@@ -1772,7 +1618,13 @@ def tool_diagnose_gaps(arguments: Dict[str, Any]) -> Dict[str, Any]:
         data["case_type"] = arguments.get("case_type")
     masked_data = _mask_obj(masker, data)
     report = diagnose_gaps(masked_data)
+    from .review_index import alerts
+    report.update(_mask_obj(masker, alerts(case_dir,json.dumps(masked_data,ensure_ascii=False))))
     markdown = gaps_to_markdown(report)
+    if report.get("review_alerts") or report.get("review_unverified"):
+        markdown += "\n\n## 原件核查提醒\n\n"+report['review_scope']+"\n"
+        for hit in report["review_alerts"]:
+            markdown += "- {logical_vol} P{pdf_page} · {reason}。{action}\n".format(**hit)
     _write_json(case_dir / "01_ledger_db" / "gap_report.json", report, mode=0o600)
     (case_dir / "01_ledger_db" / "gap_report.md").write_text(markdown, encoding="utf-8")
     return {"ok": True, "report": report, "written": True}
@@ -2084,6 +1936,8 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                 "case_dir": {"type": "string", "description": "案件工作区绝对路径"},
                 "source_dir": {"type": "string", "description": "PDF案卷目录；省略时自动查找 case_dir/source 等常见目录"},
                 "recursive": {"type": "boolean", "description": "是否递归扫描子目录", "default": False},
+                "visual_pages": {"type": "array", "items": {"type": "object"}, "description": "补列需核图的 logical_vol 与 pdf_page"},
+                "confirm_removed": {"type": "boolean", "default": False, "description": "确认本来源移除项，不删除原件"},
                 "front_offsets": {"type": "object", "description": "可选的 卷册→封面前置页偏移；不含密码", "additionalProperties": {"type": "integer"}},
                 "toc_texts": {"type": "object", "description": "可选的 卷册→卷内文件目录文本；用于1:1对账基准", "additionalProperties": {"type": "string"}},
                 "force_ocr": {"type": "boolean", "description": "强制对全部页走OCR（默认自动判断）", "default": False},
@@ -2102,6 +1956,9 @@ TOOLS: Dict[str, Dict[str, Any]] = {
             "type": "object",
             "properties": {
                 "case_dir": {"type": "string", "description": "案件工作区绝对路径"},
+                "unit_id": {"type": "string"},
+                "task_id": {"type": "string"},
+                "cursor": {"type": "integer", "minimum": 0},
                 "batch_index": {"type": "integer", "minimum": 0, "description": "0-based 批次号；默认0"},
                 "chunk_ids": {"type": "array", "items": {"type": "string"}, "description": "精准读取的 L2 chunk_id 列表"},
                 "logical_vol": {"type": "string", "description": "卷册名，如 卷1（上）"},
@@ -2114,13 +1971,14 @@ TOOLS: Dict[str, Dict[str, Any]] = {
     },
     "openlawyer_search_evidence": {
         "fn": tool_search_evidence,
-        "description": "本地证据检索：12组法律同义词扩展、BM25、2跳反向探针、entity_graph 4跳最短证据链、electronic_records.sqlite 精确检索与 open_clues；返回≤3000字。",
+        "description": "本地证据检索：12组法律同义词扩展、BM25、2跳反向探针、entity_graph 4跳最短证据链、electronic_records.sqlite 精确检索与 open_clues；按争点返回 review_alerts，更多用 review_cursor。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "case_dir": {"type": "string", "description": "案件工作区绝对路径"},
                 "query": {"type": "string", "description": "争议焦点/关键词；可传代号"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+                "review_cursor": {"type":"integer","minimum":0},
                 "max_hops": {"type": "integer", "minimum": 1, "maximum": 4, "default": 4},
                 "include_electronic": {"type": "boolean", "default": True},
             },
@@ -2136,9 +1994,12 @@ TOOLS: Dict[str, Dict[str, Any]] = {
             "properties": {
                 "case_dir": {"type": "string", "description": "案件工作区绝对路径"},
                 "l1_entries": {"type": "array", "items": {"type": "object"}, "description": "AI归纳的L1条目；须含summary、chunk_ids、evidence_type等字段"},
+                "issue": {"type":"string","description":"争议焦点，主动关联原件待核项"},
                 "l0_markdown": {"type": "string", "description": "L0全局总账Markdown；必须包含事实/程序两张独立时间线"},
                 "excel_count": {"type": "integer", "minimum": 0, "description": "Excel台账实际明细行数；用于三方对账"},
                 "write": {"type": "boolean", "description": "是否把L1分册写入本地", "default": True},
+                "plan_id": {"type": "string", "description": "每次提交须绑定当前入卷计划"},
+                "visual_reviews": {"type": "array", "items": {"type": "object"}, "description": "逐个 visual_id 复核。elements 每项含 element_id、status、finding。缺口另写 reason、action"},
                 "stage": {"type": "string", "enum": ["l2_distill", "l1_l0"], "default": "l1_l0", "description": "l2_distill 保存单卷/子任务 L2 蒸馏；l1_l0 默认进入 L1/L0"},
                 "task_id": {"type": "string", "description": "l2_distill 的蒸馏任务 ID"},
                 "logical_vol": {"type": "string", "description": "l2_distill 的卷册"},
@@ -2146,7 +2007,7 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                 "page_end": {"type": "integer", "description": "l2_distill 结束 PDF 页"},
                 "markdown_content": {"type": "string", "description": "l2_distill 的中性事实蒸馏 Markdown，每项独立起行 [UNIT:U001 | 卷1 P1-2 | 类型] 后接非空正文，跨批写本批交集页，整批提交"},
                 "unit_ids": {"type": "array", "items": {"type": "string"}, "description": "l2_distill 覆盖的材料单元 ID"},
-                "skip_l2_barrier": {"type": "boolean", "default": False, "description": "仅历史兼容/测试；默认 L2 未完成时硬拦截"},
+                "skip_l2_barrier": {"type": "boolean", "default": False, "description": "只供没有计划、清单和来源基线的历史案件。跳过时标记未核验"},
                 "cause_of_action": {"type": "string", "description": "可选：案由/罪名，用于核账阶段 Checklist 覆盖率审计"},
                 "charge": {"type": "string", "description": "可选：刑事罪名别名"},
             },
@@ -2210,9 +2071,9 @@ TOOLS: Dict[str, Dict[str, Any]] = {
             "type": "object",
             "properties": {
                 "case_dir": {"type": "string", "description": "案件工作区绝对路径"},
-                "pages": {"type": "array", "items": {"type": "object"}, "description": "待看页数组；每项含 logical_vol/pdf_page/original_filename"},
+                "pages": {"type": "array", "items": {"type": "object"}, "description": "逐页确认 logical_vol 和 pdf_page。可选 element_id 定点裁取。recheck 回查已入卷页"},
                 "user_confirmed_vision": {"type": "boolean", "description": "用户是否已逐页明确同意把原图交给视觉模型", "default": False},
-                "action": {"type": "string", "enum": ["inspect", "save_findings"], "default": "inspect"},
+                "action": {"type": "string", "enum": ["inspect", "save_findings", "recheck"], "default": "inspect"},
                 "findings": {"type": "object", "description": "视觉模型识别结果；save_findings时必填", "additionalProperties": True},
             },
             "required": ["case_dir", "user_confirmed_vision"],

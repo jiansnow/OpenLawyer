@@ -28,6 +28,7 @@ struct OcrPageOut: Codable {
     let boxes: [OcrBox]
     let width: Double
     let height: Double
+    var recognition_failed: Bool = false
 }
 
 struct OcrResult: Codable {
@@ -119,7 +120,8 @@ func renderPage(_ page: PDFPage, dpi: Double) -> (CGImage, Double, Double)? {
     return (image, Double(box.width), Double(box.height))
 }
 
-func recognize(_ image: CGImage, languages: [String]) -> ([OcrBox], String) {
+func recognize(_ image: CGImage, languages: [String]) -> ([OcrBox], String, Bool) {
+    var ranSuccessfully = false
     func run(_ langs: [String]) -> [VNRecognizedTextObservation] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -128,6 +130,7 @@ func recognize(_ image: CGImage, languages: [String]) -> ([OcrBox], String) {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         do {
             try handler.perform([request])
+            ranSuccessfully = true
             return request.results ?? []
         } catch {
             return []
@@ -158,7 +161,7 @@ func recognize(_ image: CGImage, languages: [String]) -> ([OcrBox], String) {
         }
         return left.bbox[0] < right.bbox[0]
     }
-    return (boxes, boxes.map { $0.text }.joined(separator: "\n"))
+    return (boxes, boxes.map { $0.text }.joined(separator: "\n"), !ranSuccessfully)
 }
 
 let selected = parsePages(argumentValue("--pages"), pageCount: document.pageCount)
@@ -178,13 +181,14 @@ for pageNo in selected {
         continue
     }
     guard let (image, width, height) = renderPage(page, dpi: dpi) else { continue }
-    let (boxes, text) = recognize(image, languages: requestedLanguages)
+    let (boxes, text, failed) = recognize(image, languages: requestedLanguages)
     pages.append(OcrPageOut(
         pdf_page: pageNo,
         text: text,
         boxes: boxes,
         width: width,
-        height: height
+        height: height,
+        recognition_failed: failed
     ))
 }
 

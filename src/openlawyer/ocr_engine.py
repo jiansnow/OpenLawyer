@@ -235,6 +235,8 @@ def _remove_repeated_margins(pages: Sequence[Dict[str, Any]]) -> None:
             continue
         for page in pages:
             lines = (page.get("text") or "").splitlines()
+            if len([v for v in lines if v.strip()]) <= 1:
+                continue
             if position == "first" and lines and lines[0].strip() in repeated:
                 page["text"] = "\n".join(lines[1:]).strip()
             elif position == "last" and lines and lines[-1].strip() in repeated:
@@ -390,7 +392,7 @@ class OcrEngine:
             return [self.force_backend]
         if sys.platform == "darwin":
             if self._swiftpdf_tool("ocrboxes", "pdfocr"):
-                return ["swiftpdf", "mac_vision", "rapidocr"]
+                return ["mac_vision", "swiftpdf", "rapidocr"]
             return ["mac_vision", "rapidocr"]
         if sys.platform.startswith("win"):
             return ["rapidocr", "windows_ocr"]
@@ -564,9 +566,8 @@ class OcrEngine:
             except OSError:
                 pass
 
-    def _render_pages(self, pdf_path: Path, pages: Sequence[int]) -> Dict[int, Tuple[Path, int, int]]:
+    def _render_pages(self, pdf_path: Path, pages: Sequence[int], tempdir: Path) -> Dict[int, Tuple[Path, int, int]]:
         fitz = _fitz_module()
-        tempdir = Path(tempfile.mkdtemp(prefix="openopenlawyer_render_"))
         rendered: Dict[int, Tuple[Path, int, int]] = {}
         if fitz is not None:
             document = fitz.open(str(pdf_path))
@@ -586,7 +587,10 @@ class OcrEngine:
         if not pdftoppm:
             raise OcrBackendUnavailable("第 2/3 层需要 pymupdf 或 pdftoppm 渲染 PDF")
         prefix = tempdir / "page"
-        command = [pdftoppm, "-png", "-r", str(self.dpi), str(pdf_path), str(prefix)]
+        command = [pdftoppm, "-png", "-r", str(self.dpi)]
+        if pages:
+            command.extend(["-f", str(min(pages)), "-l", str(max(pages))])
+        command.extend([str(pdf_path), str(prefix)])
         self._run(command, timeout=360)
         for png in sorted(tempdir.glob("page*.png")):
             match = re.search(r"(\d+)$", png.stem)
@@ -604,37 +608,38 @@ class OcrEngine:
         from rapidocr_onnxruntime import RapidOCR  # type: ignore
 
         engine = RapidOCR()
-        rendered = self._render_pages(pdf_path, pages)
         result_pages: List[Dict[str, Any]] = []
         for page_no in pages:
-            if page_no not in rendered:
-                continue
-            png, width, height = rendered[page_no]
-            if not width or not height:
-                fitz = _fitz_module()
-                if fitz is not None:
-                    with fitz.open(str(pdf_path)) as document:
-                        page = document.load_page(page_no - 1)
-                        width, height = page.rect.width, page.rect.height
-            raw, _elapsed = engine(str(png))
-            boxes: List[Dict[str, Any]] = []
-            for item in raw or []:
-                if not isinstance(item, (list, tuple)) or len(item) < 2:
+            with tempfile.TemporaryDirectory(prefix="openlawyer_render_") as work:
+                rendered = self._render_pages(pdf_path, [page_no], Path(work))
+                if page_no not in rendered:
                     continue
-                points, text = item[0], str(item[1])
-                score = float(item[2]) if len(item) > 2 and item[2] is not None else None
-                bbox = _bbox_from_points(points) if points else None
-                normalized = _normalize_bbox(bbox, width, height) if bbox else None
-                if normalized:
-                    boxes.append({"text": text, "confidence": score, "bbox": normalized})
-            boxes = _sort_boxes(boxes)
-            result_pages.append({
-                "pdf_page": page_no,
-                "text": "\n".join(box["text"] for box in boxes),
-                "boxes": boxes,
-                "width": width,
-                "height": height,
-            })
+                png, width, height = rendered[page_no]
+                if not width or not height:
+                    fitz = _fitz_module()
+                    if fitz is not None:
+                        with fitz.open(str(pdf_path)) as document:
+                            page = document.load_page(page_no - 1)
+                            width, height = page.rect.width, page.rect.height
+                raw, _elapsed = engine(str(png))
+                boxes: List[Dict[str, Any]] = []
+                for item in raw or []:
+                    if not isinstance(item, (list, tuple)) or len(item) < 2:
+                        continue
+                    points, text = item[0], str(item[1])
+                    score = float(item[2]) if len(item) > 2 and item[2] is not None else None
+                    bbox = _bbox_from_points(points) if points else None
+                    normalized = _normalize_bbox(bbox, width, height) if bbox else None
+                    if normalized:
+                        boxes.append({"text": text, "confidence": score, "bbox": normalized})
+                boxes = _sort_boxes(boxes)
+                result_pages.append({
+                    "pdf_page": page_no,
+                    "text": "\n".join(box["text"] for box in boxes),
+                    "boxes": boxes,
+                    "width": width,
+                    "height": height,
+                })
         return {"backend": "rapidocr_onnxruntime", "pages": result_pages}
 
     def _run_windows_ocr(self, pdf_path: Path, pages: Sequence[int]) -> Dict[str, Any]:
@@ -646,41 +651,42 @@ class OcrEngine:
         script = self._win_ocr_script()
         if not script.is_file():
             raise OcrBackendUnavailable("缺少 ocr_backends/win_ocr.ps1")
-        rendered = self._render_pages(pdf_path, pages)
         result_pages: List[Dict[str, Any]] = []
         for page_no in pages:
-            if page_no not in rendered:
-                continue
-            png, width, height = rendered[page_no]
-            output = _temp_path("openopenlawyer_winocr_", ".json")
-            try:
-                self._run([
-                    powershell, "-NoProfile", "-ExecutionPolicy", "Bypass",
-                    "-File", str(script), "-ImagePath", str(png), "-OutputPath", str(output),
-                ], timeout=180)
-                payload = json.loads(output.read_text(encoding="utf-8"))
-                boxes: List[Dict[str, Any]] = []
-                for item in payload.get("lines") or []:
-                    bbox = item.get("bbox")
-                    normalized = _normalize_bbox(bbox, width, height) if bbox else None
-                    boxes.append({
-                        "text": str(item.get("text") or ""),
-                        "confidence": item.get("confidence"),
-                        "bbox": normalized,
-                    })
-                boxes = _sort_boxes([box for box in boxes if box["text"]])
-                result_pages.append({
-                    "pdf_page": page_no,
-                    "text": payload.get("text") or "\n".join(box["text"] for box in boxes),
-                    "boxes": boxes,
-                    "width": width,
-                    "height": height,
-                })
-            finally:
+            with tempfile.TemporaryDirectory(prefix="openlawyer_render_") as work:
+                rendered = self._render_pages(pdf_path, [page_no], Path(work))
+                if page_no not in rendered:
+                    continue
+                png, width, height = rendered[page_no]
+                output = _temp_path("openopenlawyer_winocr_", ".json")
                 try:
-                    output.unlink()
-                except OSError:
-                    pass
+                    self._run([
+                        powershell, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", str(script), "-ImagePath", str(png), "-OutputPath", str(output),
+                    ], timeout=180)
+                    payload = json.loads(output.read_text(encoding="utf-8"))
+                    boxes: List[Dict[str, Any]] = []
+                    for item in payload.get("lines") or []:
+                        bbox = item.get("bbox")
+                        normalized = _normalize_bbox(bbox, width, height) if bbox else None
+                        boxes.append({
+                            "text": str(item.get("text") or ""),
+                            "confidence": item.get("confidence"),
+                            "bbox": normalized,
+                        })
+                    boxes = _sort_boxes([box for box in boxes if box["text"]])
+                    result_pages.append({
+                        "pdf_page": page_no,
+                        "text": payload.get("text") or "\n".join(box["text"] for box in boxes),
+                        "boxes": boxes,
+                        "width": width,
+                        "height": height,
+                    })
+                finally:
+                    try:
+                        output.unlink()
+                    except OSError:
+                        pass
         return {
             "backend": "windows_media_ocr",
             "pages": result_pages,
@@ -827,7 +833,10 @@ class OcrEngine:
             # 若初始 OCR 已经覆盖全部页，不重复 OCR；否则只补需要 OCR 的页
             missing_ocr = [page_no for page_no in ocr_needed if page_no not in ocr_result]
             if missing_ocr:
-                payload = self._ocr_pages(pdf_path, missing_ocr)
+                try:
+                    payload = self._ocr_pages(pdf_path, missing_ocr)
+                except OcrBackendUnavailable:
+                    payload = {"backend":"unavailable", "pages":[], "warning":"本机OCR不可用，相关页须核图"}
                 backends_used.append(str(payload.get("backend") or ""))
                 ocr_result.update({int(item["pdf_page"]): item for item in payload.get("pages") or []})
                 warning = payload.get("warning")
@@ -886,7 +895,9 @@ class OcrEngine:
                     "pdf_page": int(page_no),
                     "inner_page": int(page_no) + offset,
                     "text": text,
-                    "text_source": source,
+                    "text_source": "native_fallback" if source=="ocr" and not ocr_page.get("text") and text else source,
+                    "ocr_status": ("not_run" if source=="native_text" else "ok" if ocr_page.get("text")
+                                   else "empty" if ocr_page and not ocr_page.get("recognition_failed") else "failed"),
                     "ocr_backend": backend,
                     "ocr_boxes": boxes,
                     "ocr_confidence": round(avg_confidence, 4) if avg_confidence is not None else None,
@@ -1208,17 +1219,17 @@ def extract_pages(
     chat_screenshot: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """CLI/库共用入口：先过免责门禁，再逐页原生取字或 OCR。"""
-    from .masker import assert_privacy_gate
+    from .privacy import model_mode
 
     intake_value = intake if intake is not None else _find_intake(input_path)
     if intake_value is None:
         raise OcrError("未找到 intake.json：必须先展示《重要隐私风险告知与免责声明》并取得确认")
-    gate = assert_privacy_gate(intake_value)
+    mode = model_mode(intake_value)
     engine = OcrEngine(
-        intake=gate,
+        intake=intake_value,
         volume_map=volume_map,
         dpi=dpi,
-        visual_mode=gate.get("visual_privacy_mode"),
+        visual_mode=mode,
         force_backend=force_backend,
     )
     return engine.extract(

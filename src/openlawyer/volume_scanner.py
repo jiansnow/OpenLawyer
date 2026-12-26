@@ -219,16 +219,12 @@ def _file_head_tail(path: Path, head: int = 512 * 1024, tail: int = 512 * 1024) 
     return head_bytes, tail_bytes
 
 
-def _sampled_sha256(path: Path, sample: int = 1024 * 1024) -> str:
-    """对大文件取头尾样本 + 文件大小做摘要，避免整盘读取。"""
-    size = path.stat().st_size
+def full_sha256(path: Path) -> str:
+    """Read the entire source, including interior pages of same-size replacements."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
-        digest.update(handle.read(min(sample, size)))
-        if size > sample * 2:
-            handle.seek(size - sample)
-            digest.update(handle.read(sample))
-    digest.update(str(size).encode("ascii"))
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
     return digest.hexdigest()
 
 
@@ -497,7 +493,7 @@ def probe_file(
         "page_range_hint": parsed["page_range"],
         "stem_key": parsed["stem_key"],
         "confidence": parsed["confidence"],
-        "sha256_sample": _sampled_sha256(file_path) if compute_hash else None,
+        "sha256": full_sha256(file_path) if compute_hash else None,
     }
     return record
 
@@ -1432,6 +1428,8 @@ class VolumeScanner:
             if item.get("size_bytes") is not None and size != item["size_bytes"]:
                 issues.append({"logical_vol": item["logical_vol"], "issue": "size_changed",
                                "expected": item["size_bytes"], "actual": size})
+            elif item.get("sha256") and full_sha256(path) != item["sha256"]:
+                issues.append({"logical_vol": item["logical_vol"], "issue": "content_changed"})
         return {"ok": not issues, "issues": issues, "checked": len(volume_map.get("volumes") or [])}
 
 

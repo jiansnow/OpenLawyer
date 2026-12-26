@@ -2,7 +2,7 @@
 
 简体中文 | [English](./README.en.md)
 
-**v0.7.1 更新**｜L2 按实际头卡、卷页及正文核对。评测 P16 识别章面与合同日期互换。[查看提交格式、兼容范围和更新说明](./RELEASE-v0.7.1.md)
+**v1.0.0** ｜本地逐页筛查、按需核图、逐元素验收和争议原件提醒。隐私处理与任务规划已分离。[更新说明](./RELEASE-v1.0.0.md) · [安装、操作与迁移](./docs/DISTILLATION.md)
 
 [![CI](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml/badge.svg)](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
@@ -83,7 +83,7 @@ flowchart TD
 - **同源双投影**：同一批事实另投影为 `03_deliverables_restored/YYYYMMDD 文书名_Vn.docx/.xlsx`。`.docx/.xlsx` 是给人看的成品，允许律师调列宽、加批注、改正文；`.md` 永远不直接当作人类交付件。
 - **版本只增不覆盖**：人类成品一律 `YYYYMMDD 文书名_Vn.后缀`，`delivery_manifest.json` 记录版本与 SHA-256；旧版和律师手改稿只增不覆盖，需局部改时走原位修补而不是整份重建。
 
-### V0.7 内核升级（当前）
+### V0.7 内核升级（历史）
 
 V0.7 在 V0.6 的 L0–L2 总分账、双样式 Excel 与版本化交付之上，补齐“读得全、改得准、检索得回、门禁得住”的六项内核：
 

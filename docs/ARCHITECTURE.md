@@ -1,4 +1,4 @@
-# OpenLawyer 核心技术协议规范（V0.7 全量蒸馏与原位修补）
+# OpenLawyer 核心技术协议规范（v1.0.0）
 
 本文档定义 OpenLawyer 覆盖**刑事、民商事、劳动人事、行政诉讼与非诉专项**的底层数据结构、案卷拆分归组、脱敏编码、L0/L1/L2 总分账与四级法源瀑布流协议。Excel 表头与文书固定框架详见配套规范 [`DOCUMENT_AND_EXCEL_SPEC.md`](./DOCUMENT_AND_EXCEL_SPEC.md)。
 
@@ -84,6 +84,12 @@
 
 ---
 
+## 4.0 v1.0.0 处理边界
+
+MCP 入口核验隐私模式，原始材料仅在本机提取和筛查。privacy.py 负责模式、身份保护和模型出图控制。distillation.py 及 page_review.py 独立完成任务规划、检查和逐项验收。review_index.py 关联页与复核结果，ledger_engine.py 管理持久化。批注、图像与红迹为候选。下文既有接口继续兼容，逐项验收与授权以 [当前操作规范](DISTILLATION.md) 为准。
+
+MCP 在本地为每个来源登记目录、原件、全文件 SHA-256 和逻辑卷号。入卷暂存后更新逐页记录、目录、切片、图谱和任务。任务修订依据来源、范围、材料清单、切片及视觉编号计算。未变化的任务还需核验实际底稿和核图记录。变化影响记入 distillation_impact.json，供复核 L1、L0 及原交付件。具体协议见 [入卷与验收](DISTILLATION.md)。下列旧版约定中，重新入卷按当前计划只补交未通过复核的任务。
+
 ## 4.1 V0.7 按卷全量 L2 蒸馏与两阶段门禁（`ledger_engine.py`）
 
 1. **规划**：`plan_volume_distillation(volume_map, pages, toc_baseline)` 逐卷生成 `distillation_plan.json`。单卷 `pdf_pages <= 50` 且 `chars <= 35,000` 为一个整卷任务 `DISTILL-<卷册>`；超限按连续、无重叠的 50 页窗口拆成 `DISTILL-<卷册>-1 [P1-50]` 等子任务。`units[]` 从卷内目录生成（`U001...`，含 `name/evidence_type/logical_vol/pdf_page_start/end/inner_page_start/end/char_count/chunk_ids/status`）；目录缺失时以整卷为一个材料单元。
@@ -93,7 +99,7 @@
    - 校验重新读取落盘文件。新计划带 `plan_id`，新清单带内容 SHA-256。旧版无这些字段时仍核对实际头卡与正文。已有计划损坏或清单与底稿不符时不放行。历史兼容跳过标明 `l2_audit.skipped`，不应宣称已核验。
 4. **Map-Reduce**：`plan_l1_dispute_mapreduce(dispute_id, dispute_name, matched_l2_items)` 在命中正文 `<= 12,000` 字时返回 `DIRECT`；超过则切成每批 `<= 10,000` 字的 `map_batches`，中间结论限 `<= 4,000` 字，输出 `L1_<争点ID>-<序号>_<子范围>.md`，再由 `reduce_step` 归并。它只做输入侧分治，不改变 L1 的原卷物理顺序。
 
-## 4.2 页面探针与行级坐标（`page_probe.py` / `mcp_server._mask_page`）
+## 4.2 页面探针与行级坐标（`page_probe.py` / `privacy._mask_page`）
 
 - `probe_page(profile...)` 输出 `page_profile`：`page_kind/route/chars/lines/avg_line_len/short_ratio/img_count/img_cov/red_pct/drawings/page_sha256/red_components`，按 `TEXT`、`TABLE_OR_FORM`、`TEXT_PLUS_OBJECTS`、`FULL_PAGE_IMAGE`、`VISUAL_DEFERRED` 分流；`pymupdf` 是可选依赖，缺失时返回 `available=false`，不崩溃。
 - 纯文字页即使正文提到“照片/印章/签名”也判 `TEXT`；整页无文字且图片覆盖 ≥80% 才判 `FULL_PAGE_IMAGE`，避免关键词误报。

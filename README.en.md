@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) | English
 
-**v0.7.1** checks submitted L2 records, page references and nonempty bodies. Benchmark P16 now checks which date belongs to the stamp and which to the contract. [Release notes and examples (Chinese)](./RELEASE-v0.7.1.md)
+**v1.0.0** screens pages locally, tracks individual observations and review gaps, and flags disputes requiring originals. Install with `python -m pip install -e ".[vision]"`. [Release notes](./RELEASE-v1.0.0.md) · [Usage and migration](./docs/DISTILLATION.md)
 
 [![CI](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml/badge.svg)](https://github.com/jiansnow/OpenLawyer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)

@@ -1,7 +1,7 @@
 ---
 name: openlawyer
 description: 全案种本地脱敏、证据总账、法源门禁与文书交付。
-version: 0.7.1
+version: 1.0.0
 author: Hermes Agent
 license: Apache-2.0
 platforms: [linux, macos, windows]
@@ -147,7 +147,7 @@ V0.6/V0.7 新增硬约束：
 |---|---|---|---|
 | 命名与版本链 | 任何新建交付 | 统一 `YYYYMMDD 文书名_Vn.后缀`；写 `01_ledger_db/delivery_manifest.json`，记录版本、路径、SHA-256 | 旧版和律师手改稿只增不覆盖；同日同名自动递增 Vn |
 | 五类交付矩阵 | 首次入库、每次补材料、勾选交付 | ①《案件提纲_Vn.docx》无条件必出；V2+ 第一节必须置顶“一、本次更新与前版提纲差异说明”，含新增材料/L1 分片变化、已解悬念、`【前版记载】→【新版更正】（依据卷页）`、策略调整、既有诉讼文书/法院证据目录联动提示，并读取旧版提纲的手改内容；②《全案综合证据总台账_Vn.xlsx》勾选即同步新版；③《本地人工肉眼核图卡片_Vn.docx》只列“本次新增待核页 + 前版未核完页”；④当事人两件套同步销项已补材料、刷新金额与问答并出新版；⑤正式诉讼文书/法院证据目录默认不自动重写，只在提纲第一节提示并等 `regenerate_pleadings=true` | 不得用旧版覆盖；V1 不强制差异节；缺口写“待补充”不编造 |
-| 电子数据与补卷 | `.csv/.xlsx/.html/.json` 入库、`补1`、`对方证1`、`法调1`、`电1（机主）` | 先全量脱敏写 `01_ledger_db/electronic_records.sqlite`，仅命中行转 L2；`append` 复用 `.case_secret.lawmap`，冻结旧 L2 编号续编，更新 `open_clues.json`，实时重算体量；超限自动 `CHUNKED`；L1 单本 >10,000 字拆 `L1_<类别号>-<分片号>_<范围标签>.md`（每片 ≤8,000 字），L0 ≤6,000 字永不拆 | 原始电子数据不得整表进模型；密码/映射表不进日志、不进上下文 |
+| 电子数据与补卷 | `.csv/.xlsx/.html/.json` 入库、`补1`、`对方证1`、`法调1`、`电1（机主）` | 先全量脱敏写 `01_ledger_db/electronic_records.sqlite`，仅命中行转 L2；`append` 复用 `.case_secret.lawmap`，仅保留未变化的 L2 编号，变更卷重建，更新 `open_clues.json`，实时重算体量；超限自动 `CHUNKED`；L1 单本 >10,000 字拆 `L1_<类别号>-<分片号>_<范围标签>.md`（每片 ≤8,000 字），L0 ≤6,000 字永不拆 | 原始电子数据不得整表进模型；密码/映射表不进日志、不进上下文 |
 | 视觉二次确认 | ingest 发现 RED/独立图片、每次上传前 | 第一次 ingest 返回 `pending_vision_pages` 清单；第二次在调用 `openlawyer_inspect_visual_pages` 前把 page id、图片名、拟上传理由再次逐页让用户确认；传 `user_confirmed_vision=true` 才返回 MCP 原生 `type:"image"`；`action="save_findings"` 前再次确认识别结论，经 `Masker` 脱敏回写 L2；模式 A 只出《本地人工肉眼核图卡片》 | 一次总同意不算逐页同意；模式 A 原图上云即硬拒绝 |
 | 法源/类案置顶 | 检索、成稿、交付 | `openlawyer_legal_research` 同时支持 `law` 与 `case`；法条必须命中 `verified_laws.json`，类案写入 `verified_cases.json`；来源声明置顶在会话最前、提纲最前、每份文书最前；单次返回 ≤3,000 字 | 不得凭记忆写旧法；行政诉讼区分行为时法/现行法；无来源不得写成确定结论 |
 | 动态指导与红军复核 | init、每次 validate、交付后 | `openlawyer_init_case` / `openlawyer_validate_and_reconcile_ledgers` 返回 `guidance_mode`；直引命中率<100%、实质记录平均<40字、双时间线未过或漏人→`GUIDED`，连续两次全绿→`PRO`。交付后复制 `red_team_review`、交付目录、目录/法源/页码清单到**独立短上下文**，只按六条“红军挑刺官”清单复核，不带案卷全文；结论回写完工报告 | 不得把整库案卷或真名带进短上下文；红军复核不能替代律师终审 |
@@ -155,15 +155,26 @@ V0.6/V0.7 新增硬约束：
 **刑事样式 A《3 讯问与询问笔录》16 列硬锁**：编号统一 `R001...`（辨认 `I001...`、书证/电子数据 `E001...`）；`综合推定第几次` 必须结合首页右上角编号、正文“与上次不一致/之前交代”追问、时间序三维判定，跳号或前次未移送写入《7 证据缺口》；`讯问/询问地点` 与 `办案人及记录人` 分列，办案人列严禁纯数字且必须提取全部办案人员（法定 ≥2 人；仅 1 人或同时间跨地分身自动标排非瑕疵）；严禁 `问数` 列；`核心供述要点` 必须以 `【核心争点结论：……｜首次/稳定/改口/翻供】` 开头；`validate_xlsx` 对列名与上述字段逐行硬校验，缺项即失败。
 
 
+## v1.0.0 入卷、逐页核图及增量复核
+
+先读 [逐项复核规范](../../docs/DISTILLATION.md)。安装 vision 扩展。核对 screening 的应检、成功和失败页数。逐个 visual_id 的 elements 分项提交 element_id、status、finding，有缺口时另填 reason、action。漏检另编 M 号和 bbox。不得把未识别写成不存在。禁止保存页图副本。每次实质办案用争点检索 search_evidence，按 review_alerts 提醒核原件，注明卷页、所见、未能确认之处及核查动作。recheck 重新授权，模式 A 仍限人工。
+
+1. 首次以独立原卷目录运行 `openlawyer_ingest_volumes`。排除草稿、密钥和交付件。递归需显式开启。按文件名设前置页数，核对程序卷号与封面。补卷或替换用 `ingest_mode="append"`，同一来源按本次完整目录比对，另一来源只增加该批材料。先核实移除或改名，再传 `confirm_removed=true`。同批同名件分目录处理，电子表使用唯一文件名。查看 changes、review_volumes 和 reused_tasks。历史库没有完整来源清单时保留原库，在独立工作区重建，禁止删除旧数据库或手截切片。
+2. 按 `distillation_plan.tasks` 和 `units` 取任务。读 `openlawyer_read_l2_chunks` 的 task_id 或 unit_id，按 next_cursor 续读至空，核实实际卷号和页码。交叉卷号、原件冲突、关键引语、反证、金额或签章疑点要定点回查。无目录的整卷单元须另做人工逐件清单，目录、原件、底稿三方核对。
+3. RED 页和聊天截图进入 `visual_units`，漏检的照片、签章、手写、图表等用 `visual_pages` 传入 logical_vol 与 pdf_page 补列，再取新计划。逐图核对图号、位置、可见特征、对应文字和异常。模式 A 只许本地人工核图。B/C 仅在本人逐页确认后指定 pages 并传 user_confirmed_vision=true，逐页 save_findings，仍须提交核图记录。不得把授权扩展到其余页。
+4. 每批调用 `openlawyer_validate_and_reconcile_ledgers`，传 stage=l2_distill、当前 plan_id、task_id、logical_vol、page_start、page_end、markdown_content 和 visual_reviews。每个 UNIT 独占一行头卡，如 `[UNIT:U001 | 卷1 P1-2 | 合同]`，下一行起写非空中性正文。跨批只写该材料与本任务的交集页码，未编目页逐项写。每个 visual_id 交一项，填写 kind、location、description、review、method（manual 或 confirmed_vision）。辨认类 kind 含“辨认”，另填 expected 及 candidates，逐人列 group、number、person_code、identity_check、source，均用非空字符串和代号。按当组原件人数复核，禁止占位。原件未载或看不清要逐项记明，不猜测。
+5. 先查本次 ok、result.errors、missing_units 和 missing_pages，拒收后补全整批。再查 coverage.ok、pending_tasks、pending_visual_ids 及逐卷缺页。历史跳过 l2_audit.skipped 必须标未核验。复核受影响的 L1/L0、旧文书和待办，只给修改提示，不自动改交付件。结构覆盖、提取准确性和推理是否成立分别报告。
+6. 刑事按人逐次对照言词变化、强制措施和提取保管链。辨认逐组查组织者、辨认人、时间地点、对象来源、辨认前接触、人数、编号顺序、外观可比性、指认原话、签名修改及笔录照片名册三处坐标。民商事核合同、交付、发票和资金，执行核财产及期限。行政分别核职权、程序、证据、送达。劳动按月核工时、报酬与支付。电子数据核账号归属、提取范围及未命中底表，关键词命中页不代表全表已读。
+
 ## V0.7 内核升级（开源镜像）
 
 - **同源双投影**：`01_ledger_db/` 下的 `l2_distilled/L2_<卷册>_P<起>-<止>.md`、`l1_evidence_ledgers/L1_*.md`、`l0_master_ledger.md`、`l2_chunks.jsonl`、`electronic_records.sqlite` 是 AI 读取的核心蒸馏库；`03_deliverables_restored/` 的 `.docx/.xlsx` 是同一事实的人类投影。`.md` 不当人类成品，`.docx/.xlsx` 只增不覆盖。
 - **原位修补**：`excel_exporter.patch_workbook()` / `docx_builder.patch_docx()` 只改目标 OpenXML 节点，保留列宽、批注、自定义列、页眉页脚、图片与未改段落；源文件 SHA-256 不变，输出 `_V(n+1)`。MCP 用 `openlawyer_deliver_package(edit_mode="patch")`，CLI 用 `patch-excel`/`patch-docx`。
 - **按卷全量 L2 蒸馏**：`openlawyer_ingest_volumes` 生成 `distillation_plan.json` 与 `units[]`；单卷 ≤50 页且 ≤35,000 字为 `DISTILL-<卷册>`，超限连续无重叠拆 `DISTILL-<卷册>-1 [P1-50]` 等。`stage="l2_distill"` 落 `l2_distilled/*.md`（80–120 字 `[UNIT:U001 | ...]` 头卡）并更新 `distillation_manifest.json`；默认 `stage="l1_l0"` 必须先过 `assert_l2_complete()`，未完成报 `L2_DISTILLATION_INCOMPLETE`。历史纯 L2 用例显式 `skip_l2_barrier=true`。
-- **v0.7.1 逐项核对**：按同一任务完整提交。每个编号独占一行头卡，如 `[UNIT:U001 | 卷1 P1-2 | 合同]`，下一行开始写正文。跨批用该材料与当前任务的交集页码。逐一处理未编目页。提交后先查顶层 `ok`，拒收时按 `result.errors`、`missing_units`、`missing_pages` 补全整批再交，旧版已保存的覆盖率不代表本次提交成功。历史模式 `l2_audit.skipped=true` 必须标为未核验。重新入卷生成新计划时需按新计划重新提交。结构核验通过后仍需复核内容和证据关系。
+- **v0.7.1 逐项核对**：按同一任务完整提交。每个编号独占一行头卡，如 `[UNIT:U001 | 卷1 P1-2 | 合同]`，下一行开始写正文。跨批用该材料与当前任务的交集页码。逐一处理未编目页。提交后先查顶层 `ok`，拒收时按 `result.errors`、`missing_units`、`missing_pages` 补全整批再交，旧版已保存的覆盖率不代表本次提交成功。历史模式 `l2_audit.skipped=true` 必须标为未核验。按新计划补交未通过复核的任务。结构核验通过后仍需复核内容和证据关系。
 - **L1 争点 Map-Reduce**：命中 L2 正文 >12,000 字时 `plan_l1_dispute_mapreduce()` 返回 `MAP_REDUCE`，每批 ≤10,000 字、中间结论 ≤4,000 字、分片 `L1_<争点ID>-<序号>_<子范围>.md`；≤12,000 字为 `DIRECT`。
 - **四路融合检索**：`openlawyer_search_evidence` 查询先过 `mask_query`（真名/别名归一化），BM25（法律词表＋2/3-gram）＋反向探针＋实体图 2–4 跳＋SQLite 电子数据始终合并；单次 ≤3,000 字。
-- **页面探针**：`page_probe.py` 零 Token 分流 `TEXT`/`TABLE_OR_FORM`/`TEXT_PLUS_OBJECTS`/`FULL_PAGE_IMAGE`/`VISUAL_DEFERRED`；`_mask_page()` 保留 `ocr_boxes` 的 `line_id + bbox`，不存字符偏移；红色印记只输出 `red_mark_candidate`、`verified_by=None`。
+- **可选的旧页面探针，默认逐页检查由 page_review.py 完成**：`page_probe.py` 零 Token 分流 `TEXT`/`TABLE_OR_FORM`/`TEXT_PLUS_OBJECTS`/`FULL_PAGE_IMAGE`/`VISUAL_DEFERRED`；`_mask_page()` 保留 `ocr_boxes` 的 `line_id + bbox`，不存字符偏移；红色印记只输出 `red_mark_candidate`、`verified_by=None`。
 - **中性抽取与 Checklist**：第一遍 L2 只做客观事实抽取，不写有利/不利或罪名定性；核账阶段用 `checklist_audit.py` 的 8 套高频案由清单计算覆盖率，未命中优雅跳过，不反向驱动抽取、不改原卷目录。
 
 ## 标准流程
